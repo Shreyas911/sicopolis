@@ -5,7 +5,7 @@
 !
 #define       MODEL_SICOPOLIS
 #define       VERSION '26'
-#define       DATE    '2026-10-03'
+#define       DATE    '2026-11-10'
 !
 !! Main program of SICOPOLIS.
 !!

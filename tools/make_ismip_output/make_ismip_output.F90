@@ -62,7 +62,7 @@ module make_ismip_output_common
   integer(i4b), parameter :: ndat_max = 9999
 
   real(dp), parameter :: r_no_value_neg_dp = -9999.0_dp
-  real(dp), parameter :: eps_dp = 1.0e-05_dp
+  real(dp), parameter :: eps = 1.0e-05_dp
 
 end module make_ismip_output_common
 
@@ -259,9 +259,9 @@ do n_variable_type = 1, 2
 
 #if (OUTPUT==1 || OUTPUT==3)
       if (flag_init_output) then
-         ndat = floor(((TIME_END0)-(TIME_INIT0))/(DTIME_OUT0)+eps_dp)+1
+         ndat = floor(((TIME_END0)-(TIME_INIT0))/(DTIME_OUT0)+eps)+1
       else
-         ndat = floor(((TIME_END0)-(TIME_INIT0))/(DTIME_OUT0)+eps_dp)
+         ndat = floor(((TIME_END0)-(TIME_INIT0))/(DTIME_OUT0)+eps)
       end if
 #elif (OUTPUT==2)
       ndat = N_OUTPUT
@@ -273,9 +273,9 @@ do n_variable_type = 1, 2
    else if (n_variable_dim == 2) then
 
       if (flag_init_output) then
-         ndat = floor(((TIME_END0)-(TIME_INIT0))/(DTIME_SER0)+eps_dp)+1
+         ndat = floor(((TIME_END0)-(TIME_INIT0))/(DTIME_SER0)+eps)+1
       else
-         ndat = floor(((TIME_END0)-(TIME_INIT0))/(DTIME_SER0)+eps_dp)
+         ndat = floor(((TIME_END0)-(TIME_INIT0))/(DTIME_SER0)+eps)
       end if
 
    else
@@ -518,6 +518,7 @@ real(dp) :: year2sec_erg=0.0_dp, time_erg=0.0_dp, &
             sigma_level_c_erg(0:KCMAX), sigma_level_t_erg(0:KTMAX), &
             sigma_level_r_erg(0:KRMAX)
 real(dp), dimension(0:IMAX,0:JMAX) :: lon_erg, lat_erg, &
+            sftgif_erg, sftgrf_erg, sftflf_erg, &
             H_erg, zs_erg, zb_erg, zl_erg, zl0_erg, &
             as_perp_apl_erg, Q_b_apl_erg, &
             calving_apl_erg, frontal_melting_apl_erg, q_gl_g_erg, &
@@ -758,6 +759,39 @@ else
           //               end_of_line &
           //'              not available in read nc file!'
    call write_message(ch_msg, 'error')
+end if
+
+istat = nf90_inq_varid(ncid, 'sftgif', ncv)
+if (istat == nf90_noerr) then
+   call check( nf90_get_var(ncid, ncv, sftgif_erg) )
+else
+   ch_msg = ' >>> read_nc: Variable ''sftgif'' ' &
+          //               end_of_line &
+          //'              not available in read nc file!'
+   call write_message(ch_msg, 'warning')
+   sftgif_erg = -9.999e+03_dp   ! negative dummy value
+end if
+
+istat = nf90_inq_varid(ncid, 'sftgrf', ncv)
+if (istat == nf90_noerr) then
+   call check( nf90_get_var(ncid, ncv, sftgrf_erg) )
+else
+   ch_msg = ' >>> read_nc: Variable ''sftgrf'' ' &
+          //               end_of_line &
+          //'              not available in read nc file!'
+   call write_message(ch_msg, 'warning')
+   sftgrf_erg = -9.999e+03_dp   ! negative dummy value
+end if
+
+istat = nf90_inq_varid(ncid, 'sftflf', ncv)
+if (istat == nf90_noerr) then
+   call check( nf90_get_var(ncid, ncv, sftflf_erg) )
+else
+   ch_msg = ' >>> read_nc: Variable ''sftflf'' ' &
+          //               end_of_line &
+          //'              not available in read nc file!'
+   call write_message(ch_msg, 'warning')
+   sftflf_erg = -9.999e+03_dp   ! negative dummy value
 end if
 
 istat = nf90_inq_varid(ncid, 'H', ncv)
@@ -1392,15 +1426,16 @@ do j=0, JMAX
    y_r(j) = eta_erg(j)  ! m
 end do
 
-sftgif_r = 0.0_dp
-sftgrf_r = 0.0_dp
-sftflf_r = 0.0_dp
-
 do i=0, IMAX
 do j=0, JMAX
 
-   lon_r(i,j)   = lon_erg(i,j)   ! deg E
-   lat_r(i,j)   = lat_erg(i,j)   ! deg N
+   lon_r(i,j) = lon_erg(i,j)   ! deg E
+   lat_r(i,j) = lat_erg(i,j)   ! deg N
+
+   sftgif_r(i,j) = sftgif_erg(i,j)
+   sftgrf_r(i,j) = sftgrf_erg(i,j)
+   sftflf_r(i,j) = sftflf_erg(i,j)
+
    lithk_r(i,j) = H_erg(i,j)     ! m
    orog_r(i,j)  = zs_erg(i,j)    ! m
    base_r(i,j)  = zb_erg(i,j)    ! m
@@ -1487,17 +1522,44 @@ do j=0, JMAX
    ligroundf_r(i,j)  = q_gl_g_erg(i,j) * (rho/year_to_year_or_sec)
                                                 ! m/a -> kg/(m2*a) | kg/(m2*s)
 
-   if ((mask_erg(i,j)==0).or.(mask_erg(i,j)==3)) &
-      sftgif_r(i,j)  = 1.0_dp   ! grounded or floating ice
-
-   if (mask_erg(i,j)==0) &
-      sftgrf_r(i,j)  = 1.0_dp   ! grounded ice
-
-   if (mask_erg(i,j)==3) &
-      sftflf_r(i,j)  = 1.0_dp   ! floating ice
-
 end do
 end do
+
+if (sftgif_r(0,0) < -eps) then   ! 'sftgif' undefined
+
+   sftgif_r = 0.0_dp
+
+   do i=0, IMAX
+   do j=0, JMAX
+      if ( (mask_erg(i,j)==0).or.(mask_erg(i,j)==3) ) sftgif_r(i,j) = 1.0_dp
+   end do
+   end do
+
+end if
+
+if (sftgrf_r(0,0) < -eps) then   ! 'sftgrf' undefined
+
+   sftgrf_r = 0.0_dp
+
+   do i=0, IMAX
+   do j=0, JMAX
+      if (mask_erg(i,j)==0) sftgrf_r(i,j) = 1.0_dp
+   end do
+   end do
+
+end if
+
+if (sftflf_r(0,0) < -eps) then   ! 'sftflf' undefined
+
+   sftflf_r = 0.0_dp
+
+   do i=0, IMAX
+   do j=0, JMAX
+      if (mask_erg(i,j)==3) sftflf_r(i,j) = 1.0_dp
+   end do
+   end do
+
+end if
 
 else if (n_variable_dim == 2) then
 
@@ -1750,15 +1812,15 @@ if (trim(mapping_ellipsoid_val) /= 'xxx' ) &
    call check( nf90_put_att(ncid, ncv, 'ellipsoid', &
                                         trim(mapping_ellipsoid_val)) )
 
-if (mapping_semi_major_axis_val > (r_no_value_neg_dp+eps_dp) ) &
+if (mapping_semi_major_axis_val > (r_no_value_neg_dp+eps) ) &
    call check( nf90_put_att(ncid, ncv, 'semi_major_axis', &
                                         mapping_semi_major_axis_val) )
 
-if (mapping_inv_flattening_val > (r_no_value_neg_dp+eps_dp) ) &
+if (mapping_inv_flattening_val > (r_no_value_neg_dp+eps) ) &
    call check( nf90_put_att(ncid, ncv, 'inverse_flattening', &
                                         mapping_inv_flattening_val) )
 
-if (mapping_radius_of_sphere_val > (r_no_value_neg_dp+eps_dp) ) &
+if (mapping_radius_of_sphere_val > (r_no_value_neg_dp+eps) ) &
    call check( nf90_put_att(ncid, ncv, 'radius_of_sphere', &
                                         mapping_radius_of_sphere_val) )
 

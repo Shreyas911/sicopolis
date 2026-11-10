@@ -121,6 +121,7 @@ contains
   real(sp), dimension(0:IMAX,0:JMAX) :: lambda_conv, phi_conv, &
               lon_conv, lat_conv, &
               cell_area_conv, &
+              sftgif_conv, sftgrf_conv, sftflf_conv, &
               temp_maat_conv, temp_s_conv, accum_conv, &
               snowfall_conv, rainfall_conv, pdd_conv, & 
               as_perp_conv, as_perp_apl_conv, smb_corr_conv, &
@@ -335,6 +336,39 @@ contains
                 //'                  not available in read nc file.'
      call warning(warningmsg)
      cell_area_conv = 0.0_sp
+  end if
+
+  istat = nf90_inq_varid(ncid, 'sftgif', ncv)
+  if (istat == nf90_noerr) then
+     call check( nf90_get_var(ncid, ncv, sftgif_conv) )
+  else
+     warningmsg = ' >>> read_tms_nc: Variable ''sftgif'' ' &
+                //                   end_of_line &
+                //'                  not available in read nc file.'
+     call warning(warningmsg)
+     sftgif_conv = -9.999e+03_sp   ! negative dummy value
+  end if
+
+  istat = nf90_inq_varid(ncid, 'sftgrf', ncv)
+  if (istat == nf90_noerr) then
+     call check( nf90_get_var(ncid, ncv, sftgrf_conv) )
+  else
+     warningmsg = ' >>> read_tms_nc: Variable ''sftgrf'' ' &
+                //                   end_of_line &
+                //'                  not available in read nc file.'
+     call warning(warningmsg)
+     sftgrf_conv = -9.999e+03_sp   ! negative dummy value
+  end if
+
+  istat = nf90_inq_varid(ncid, 'sftflf', ncv)
+  if (istat == nf90_noerr) then
+     call check( nf90_get_var(ncid, ncv, sftflf_conv) )
+  else
+     warningmsg = ' >>> read_tms_nc: Variable ''sftflf'' ' &
+                //                   end_of_line &
+                //'                  not available in read nc file.'
+     call warning(warningmsg)
+     sftflf_conv = -9.999e+03_sp   ! negative dummy value
   end if
 
   istat = nf90_inq_varid(ncid, 'temp_maat', ncv)
@@ -1430,6 +1464,10 @@ contains
         mask_old(j,i) = mask_old_conv(i,j)
         n_cts(j,i)    = n_cts_conv(i,j)
         kc_cts(j,i)   = kc_cts_conv(i,j)
+
+        sftgif(j,i) = real(sftgif_conv(i,j),dp)
+        sftgrf(j,i) = real(sftgrf_conv(i,j),dp)
+        sftflf(j,i) = real(sftflf_conv(i,j),dp)
 
         temp_maat(j,i)   = real(temp_maat_conv(i,j),dp)
         temp_s(j,i)      = real(temp_s_conv(i,j),dp)

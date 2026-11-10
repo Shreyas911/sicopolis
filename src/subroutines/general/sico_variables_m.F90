@@ -185,6 +185,15 @@ logical, dimension(0:JMAX,0:IMAX) :: flag_iceberg
    !!           interpreted as unresolved calving events,
    !!  .false.: otherwise
 
+real(dp), dimension(0:JMAX,0:IMAX) :: sftgif
+   !! Ice (grounded or floating) area fraction
+
+real(dp), dimension(0:JMAX,0:IMAX) :: sftgrf
+   !! Grounded ice area fraction
+
+real(dp), dimension(0:JMAX,0:IMAX) :: sftflf
+   !! Floating ice area fraction
+
 real(dp), dimension(0:IMAX) :: xi
    !! Coordinate xi (= x) of grid point i
 

@@ -896,6 +896,28 @@ end if
    call error(errormsg)
 #endif
 
+!-------- Fractional ice cover --------
+
+do i=0, IMAX
+do j=0, JMAX
+
+   if (mask(j,i)==0) then
+      sftgif(j,i) = 1.0_dp   ! grounded or floating ice
+      sftgrf(j,i) = 1.0_dp   ! grounded ice
+      sftflf(j,i) = 0.0_dp   ! floating ice
+   else if (mask(j,i)==3) then
+      sftgif(j,i) = 1.0_dp   ! grounded or floating ice
+      sftgrf(j,i) = 0.0_dp   ! grounded ice
+      sftflf(j,i) = 1.0_dp   ! floating ice
+   else
+      sftgif(j,i) = 0.0_dp   ! grounded or floating ice
+      sftgrf(j,i) = 0.0_dp   ! grounded ice
+      sftflf(j,i) = 0.0_dp   ! floating ice
+   end if
+
+end do
+end do
+
 !-------- Time derivatives --------
 
 dzs_dtau  = (zs_new-zs)*dtime_inv

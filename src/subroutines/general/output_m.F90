@@ -205,6 +205,7 @@ real(sp) :: H_R_conv
 real(sp), dimension(0:IMAX,0:JMAX) :: lambda_conv, phi_conv, &
             lond_conv, latd_conv, &
             cell_area_conv, &
+            sftgif_conv, sftgrf_conv, sftflf_conv, &
             temp_maat_conv, temp_s_conv, accum_conv, &
             snowfall_conv, rainfall_conv, pdd_conv, &
             as_perp_conv, as_perp_apl_conv, smb_corr_conv, &
@@ -827,6 +828,90 @@ buffer = 'cell_area'
 call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)), &
             thisroutine )
 buffer = 'Area of grid cell'
+call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)), &
+            thisroutine )
+call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping'), &
+            thisroutine )
+
+!    ---- sftgif
+
+call check( nf90_inq_dimid(ncid, trim(coord_id(1)), nc2d(1)), &
+            thisroutine )
+call check( nf90_inq_dimid(ncid, trim(coord_id(2)), nc2d(2)), &
+            thisroutine )
+
+#if (NETCDF4_ENABLED==1)
+call check( nf90_def_var(ncid, 'sftgif', NF90_FLOAT, nc2d, ncv, &
+            deflate_level=n_deflate_level, shuffle=flag_shuffle), &
+            thisroutine )
+#else
+call check( nf90_def_var(ncid, 'sftgif', NF90_FLOAT, nc2d, ncv), &
+            thisroutine )
+#endif
+
+buffer = '1'
+call check( nf90_put_att(ncid, ncv, 'units', trim(buffer)), &
+            thisroutine )
+buffer = 'ice_area_fraction'
+call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)), &
+            thisroutine )
+buffer = 'Ice (grounded or floating) area fraction'
+call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)), &
+            thisroutine )
+call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping'), &
+            thisroutine )
+
+!    ---- sftgrf
+
+call check( nf90_inq_dimid(ncid, trim(coord_id(1)), nc2d(1)), &
+            thisroutine )
+call check( nf90_inq_dimid(ncid, trim(coord_id(2)), nc2d(2)), &
+            thisroutine )
+
+#if (NETCDF4_ENABLED==1)
+call check( nf90_def_var(ncid, 'sftgrf', NF90_FLOAT, nc2d, ncv, &
+            deflate_level=n_deflate_level, shuffle=flag_shuffle), &
+            thisroutine )
+#else
+call check( nf90_def_var(ncid, 'sftgrf', NF90_FLOAT, nc2d, ncv), &
+            thisroutine )
+#endif
+
+buffer = '1'
+call check( nf90_put_att(ncid, ncv, 'units', trim(buffer)), &
+            thisroutine )
+buffer = 'grounded_ice_area_fraction'
+call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)), &
+            thisroutine )
+buffer = 'Grounded ice area fraction'
+call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)), &
+            thisroutine )
+call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping'), &
+            thisroutine )
+
+!    ---- sftflf
+
+call check( nf90_inq_dimid(ncid, trim(coord_id(1)), nc2d(1)), &
+            thisroutine )
+call check( nf90_inq_dimid(ncid, trim(coord_id(2)), nc2d(2)), &
+            thisroutine )
+
+#if (NETCDF4_ENABLED==1)
+call check( nf90_def_var(ncid, 'sftflf', NF90_FLOAT, nc2d, ncv, &
+            deflate_level=n_deflate_level, shuffle=flag_shuffle), &
+            thisroutine )
+#else
+call check( nf90_def_var(ncid, 'sftflf', NF90_FLOAT, nc2d, ncv), &
+            thisroutine )
+#endif
+
+buffer = '1'
+call check( nf90_put_att(ncid, ncv, 'units', trim(buffer)), &
+            thisroutine )
+buffer = 'floating_ice_area_fraction'
+call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)), &
+            thisroutine )
+buffer = 'Floating ice area fraction'
 call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)), &
             thisroutine )
 call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping'), &
@@ -4232,7 +4317,11 @@ end if   ! (.not.flag_compute_flux_vars_only)
 
 if (.not.flag_compute_flux_vars_only) then
 
+#if (defined(NMARS) || defined(SMARS))   /* Martian ice sheet */
+rhosw_rho_ratio = 0.0_dp   ! dummy value
+#else   /* terrestrial ice sheet */
 rhosw_rho_ratio = RHO_SW/RHO
+#endif
 
 V_grounded = 0.0_dp
 V_floating = 0.0_dp
@@ -4243,18 +4332,24 @@ A_floating = 0.0_dp
 do i=0, IMAX
 do j=0, JMAX
 
-   if (mask(j,i)==0) then   ! grounded ice
+   if (sftgrf(j,i) > eps_dp) then   ! grounded ice (at least partly)
 
-      V_grounded = V_grounded + H(j,i)*cell_area(j,i)
-      A_grounded = A_grounded + cell_area(j,i)
+      V_grounded = V_grounded + (H(j,i)*cell_area(j,i))*sftgrf(j,i)
+      A_grounded = A_grounded + cell_area(j,i)*sftgrf(j,i)
+
+#if (!defined(NMARS) && !defined(SMARS))   /* terrestrial ice sheet */
       V_gr_redu  = V_gr_redu &
-                   + rhosw_rho_ratio  &
-                        *max((z_sl(j,i)-zl(j,i)),0.0_dp)*cell_area(j,i)
+                   + (rhosw_rho_ratio  &
+                        *max((z_sl(j,i)-zl(j,i)),0.0_dp)*cell_area(j,i)) &
+                        *sftgrf(j,i)
+#endif
 
-   else if (mask(j,i)==3) then   ! floating ice
+   end if
 
-      V_floating = V_floating + H(j,i)*cell_area(j,i)
-      A_floating = A_floating + cell_area(j,i)
+   if (sftflf(j,i) > eps_dp) then   ! floating ice (at least partly)
+
+      V_floating = V_floating + (H(j,i)*cell_area(j,i))*sftflf(j,i)
+      A_floating = A_floating + cell_area(j,i)*sftflf(j,i)
 
    end if
 
@@ -4554,6 +4649,9 @@ do j=0, JMAX
    if (latd_conv(i,j) < -90.0_sp) latd_conv(i,j) = -90.0_sp
                                  ! constraining to interval [-90 deg, +90 deg]
    cell_area_conv(i,j)   = real(cell_area(j,i),sp)
+   sftgif_conv(i,j)      = real(sftgif(j,i),sp)
+   sftgrf_conv(i,j)      = real(sftgrf(j,i),sp)
+   sftflf_conv(i,j)      = real(sftflf(j,i),sp)
    temp_maat_conv(i,j)   = real(temp_maat(j,i),sp)
    temp_s_conv(i,j)      = real(temp_s(j,i),sp)
    accum_conv(i,j)       = real(accum_flx(j,i)*year2sec,sp)
@@ -4829,6 +4927,21 @@ call check( nf90_put_var(ncid, ncv, phi_conv, &
 
 call check( nf90_inq_varid(ncid, 'cell_area', ncv), thisroutine )
 call check( nf90_put_var(ncid, ncv, cell_area_conv, &
+                         start=nc2cor_ij, count=nc2cnt_ij), &
+            thisroutine )
+
+call check( nf90_inq_varid(ncid, 'sftgif', ncv), thisroutine )
+call check( nf90_put_var(ncid, ncv, sftgif_conv, &
+                         start=nc2cor_ij, count=nc2cnt_ij), &
+            thisroutine )
+
+call check( nf90_inq_varid(ncid, 'sftgrf', ncv), thisroutine )
+call check( nf90_put_var(ncid, ncv, sftgrf_conv, &
+                         start=nc2cor_ij, count=nc2cnt_ij), &
+            thisroutine )
+
+call check( nf90_inq_varid(ncid, 'sftflf', ncv), thisroutine )
+call check( nf90_put_var(ncid, ncv, sftflf_conv, &
                          start=nc2cor_ij, count=nc2cnt_ij), &
             thisroutine )
 
@@ -6957,24 +7070,36 @@ do j=0, JMAX
 
    if (flag_inner_point(j,i).and.flag_region(j,i)) then
 
-      if (mask(j,i)==0) then   ! grounded ice
+      if (sftgrf(j,i) > eps_dp) then   ! grounded ice (at least partly)
 
-         if (zs(j,i)       > zs_max)  zs_max  = zs(j,i)
-         if (H(j,i)        > H_max  ) H_max   = H(j,i)
-         if (H_temp(j,i)   > H_t_max) H_t_max = H_temp(j,i)
-
-         V_grounded = V_grounded + H(j,i)     *cell_area(j,i)
-         V_temp     = V_temp     + H_temp(j,i)*cell_area(j,i)
+         V_grounded = V_grounded + (H(j,i)*cell_area(j,i))*sftgrf(j,i)
+         A_grounded = A_grounded + cell_area(j,i)*sftgrf(j,i)
 
 #if (!defined(NMARS) && !defined(SMARS))   /* terrestrial ice sheet */
-         V_gr_redu = V_gr_redu &
-                     + rhosw_rho_ratio &
-                          *max((z_sl(j,i)-zl(j,i)),0.0_dp)*cell_area(j,i)
+         V_gr_redu  = V_gr_redu &
+                      + (rhosw_rho_ratio  &
+                           *max((z_sl(j,i)-zl(j,i)),0.0_dp)*cell_area(j,i)) &
+                           *sftgrf(j,i)
 #endif
 
-         A_grounded = A_grounded + cell_area(j,i)
+         V_temp = V_temp + (H_temp(j,i)*cell_area(j,i))*sftgrf(j,i)
 
-         if (n_cts(j,i) /= -1) A_temp = A_temp + cell_area(j,i)
+         if (n_cts(j,i) /= -1) A_temp = A_temp + cell_area(j,i)*sftgrf(j,i)
+
+      end if
+
+      if (sftflf(j,i) > eps_dp) then   ! floating ice (at least partly)
+
+         V_floating = V_floating + (H(j,i)*cell_area(j,i))*sftflf(j,i)
+         A_floating = A_floating + cell_area(j,i)*sftflf(j,i)
+
+      end if
+
+      if (mask(j,i)==0) then   ! grounded ice
+
+         if (zs(j,i)     > zs_max)  zs_max  = zs(j,i)
+         if (H(j,i)      > H_max  ) H_max   = H(j,i)
+         if (H_temp(j,i) > H_t_max) H_t_max = H_temp(j,i)
 
          vs_help = sqrt(0.25_dp &
                           * ( (vx_c(KCMAX,j,i)+vx_c(KCMAX,j,i-1))**2 &
@@ -6992,11 +7117,8 @@ do j=0, JMAX
                                     ! (basal temperature assumed to be below
                                     ! the pressure melting point for pure ice)
 
-         if (zs(j,i)    > zs_max) zs_max = zs(j,i)
-         if (H(j,i)     > H_max)  H_max  = H(j,i)
-
-         V_floating = V_floating + H(j,i)*cell_area(j,i)
-         A_floating = A_floating + cell_area(j,i)
+         if (zs(j,i) > zs_max) zs_max = zs(j,i)
+         if (H(j,i)  > H_max)  H_max  = H(j,i)
 
          vs_help = sqrt(0.25_dp &
                           * ( (vx_c(KCMAX,j,i)+vx_c(KCMAX,j,i-1))**2 &

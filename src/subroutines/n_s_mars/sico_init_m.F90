@@ -2428,6 +2428,32 @@ end do
 
 mask_old = mask
 
+!-------- Fractional ice cover --------
+
+sftgif = 0.0_dp
+
+do i=0, IMAX
+do j=0, JMAX
+   if ( (mask(j,i)==0).or.(mask(j,i)==3) ) sftgif(j,i) = 1.0_dp
+end do
+end do
+
+sftgrf = 0.0_dp
+
+do i=0, IMAX
+do j=0, JMAX
+   if (mask(j,i)==0) sftgrf(j,i) = 1.0_dp
+end do
+end do
+
+sftflf = 0.0_dp
+
+do i=0, IMAX
+do j=0, JMAX
+   if (mask(j,i)==3) sftflf(j,i) = 1.0_dp
+end do
+end do
+
 !-------- Geographic coordinates, metric tensor,
 !                                 gradients of the topography --------
 
@@ -2604,6 +2630,32 @@ end do
 
 mask_old = mask
 
+!-------- Fractional ice cover --------
+
+sftgif = 0.0_dp
+
+do i=0, IMAX
+do j=0, JMAX
+   if ( (mask(j,i)==0).or.(mask(j,i)==3) ) sftgif(j,i) = 1.0_dp
+end do
+end do
+
+sftgrf = 0.0_dp
+
+do i=0, IMAX
+do j=0, JMAX
+   if (mask(j,i)==0) sftgrf(j,i) = 1.0_dp
+end do
+end do
+
+sftflf = 0.0_dp
+
+do i=0, IMAX
+do j=0, JMAX
+   if (mask(j,i)==3) sftflf(j,i) = 1.0_dp
+end do
+end do
+
 !-------- Geographic coordinates, metric tensor,
 !                                 gradients of the topography --------
 
@@ -2741,6 +2793,44 @@ dxi  = DX *1000.0_dp   ! km -> m
 deta = DX *1000.0_dp   ! km -> m
 
 zl0 = zl0 *1000.0_dp   ! km -> m
+
+!-------- Fractional ice cover (if undefined) --------
+
+if (sftgif(0,0) < -eps) then   ! 'sftgif' undefined
+
+   sftgif = 0.0_dp
+
+   do i=0, IMAX
+   do j=0, JMAX
+      if ( (mask(j,i)==0).or.(mask(j,i)==3) ) sftgif(j,i) = 1.0_dp
+   end do
+   end do
+
+end if
+
+if (sftgrf(0,0) < -eps) then   ! 'sftgrf' undefined
+
+   sftgrf = 0.0_dp
+
+   do i=0, IMAX
+   do j=0, JMAX
+      if (mask(j,i)==0) sftgrf(j,i) = 1.0_dp
+   end do
+   end do
+
+end if
+
+if (sftflf(0,0) < -eps) then   ! 'sftflf' undefined
+
+   sftflf = 0.0_dp
+
+   do i=0, IMAX
+   do j=0, JMAX
+      if (mask(j,i)==3) sftflf(j,i) = 1.0_dp
+   end do
+   end do
+
+end if
 
 !-------- Geographic coordinates, metric tensor,
 !                                 gradients of the topography --------
