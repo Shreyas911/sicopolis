@@ -422,7 +422,7 @@ subroutine sub_ice_shelf_melting_param_1(time, time_in_years, &
 
 implicit none
 
-integer(i4b), intent(in)    :: i, j
+integer(i4b), intent(in) :: i, j
 real(dp), intent(in) :: time
 real(dp), intent(in) :: time_in_years
 real(dp), intent(in) :: rhow_rho_ratio
@@ -444,6 +444,10 @@ integer(i4b) :: i_time_in_years
 real(dp), parameter :: c_sw = 3974.0_dp, &
                        g_t  =    5.0e-05_dp
 
+#endif
+
+#if (defined(ANT)) /* Antarctic ice sheet */
+real(dp) :: ramp_up_factor_larmip, ab_anom_larmip_val
 #endif
 
 #if defined(ALLOW_TAPENADE) /* Tapenade */
@@ -658,8 +662,32 @@ end if
 #if (defined(ANT)) /* Antarctic ice sheet */
 
 if (flag_larmip) then
-   n             = n_larmip_region(j,i)
-   Q_bm_floating = Q_bm_floating + ab_anom_larmip(n)
+
+   n = n_larmip_region(j,i)
+
+   ab_anom_larmip_val = ab_anom_larmip(n)
+
+#if (defined(TIME_RAMP_UP_LARMIP))
+
+   if ( (TIME_RAMP_UP_LARMIP > eps_dp) &
+        .and. &
+        ((time_in_years-(TIME_INIT0)) < (TIME_RAMP_UP_LARMIP)) ) then
+
+      ramp_up_factor_larmip = (time_in_years-(TIME_INIT0)) &
+                              /(TIME_RAMP_UP_LARMIP)
+
+      ramp_up_factor_larmip = max(min(ramp_up_factor_larmip, &
+                                      1.0_dp), 0.0_dp)
+                                      ! constrain to interval [0,1]
+
+      ab_anom_larmip_val = ab_anom_larmip_val * ramp_up_factor_larmip
+
+   end if
+
+#endif
+
+   Q_bm_floating = Q_bm_floating + ab_anom_larmip_val
+
 end if
 
 #endif
@@ -1102,6 +1130,8 @@ real(dp)     :: lon_d, lat_d, tf_sector, delta_tf_sector
        mmm_interface_mw_lambdaw, mmm_shelf_sector_lambdaw, mmm_shelf_global_lambdaw /), (/ 9, 3, 2 /) )
 ! <<< END sector melt coefficients
 #endif
+
+real(dp) :: ramp_up_factor_larmip, ab_anom_larmip_val
 
 #if defined(ALLOW_TAPENADE) /* Tapenade */
 call myfloor(time_in_years, i_time_in_years)
@@ -1743,8 +1773,6 @@ do j=0, JMAX
 
 !    ---- Correction for ISMIP6 InitMIP
 
-#if (defined(ANT)) /* Antarctic ice sheet */
-
          if (flag_initmip_abmb) then
 
             if ((time_in_years > 0.0_dp).and.(time_in_years <= 40.0_dp)) then
@@ -1765,18 +1793,36 @@ do j=0, JMAX
 
          end if
 
-#endif
-
 !    ---- Correction for ISMIP6/7 LARMIP
 
-#if (defined(ANT)) /* Antarctic ice sheet */
-
          if (flag_larmip) then
-            n         = n_larmip_region(j,i)
-            Q_bm(j,i) = Q_bm(j,i) + ab_anom_larmip(n)
-         end if
+
+            n = n_larmip_region(j,i)
+
+            ab_anom_larmip_val = ab_anom_larmip(n)
+
+#if (defined(TIME_RAMP_UP_LARMIP))
+
+            if ( (TIME_RAMP_UP_LARMIP > eps_dp) &
+                 .and. &
+                 ((time_in_years-(TIME_INIT0)) < (TIME_RAMP_UP_LARMIP)) ) then
+
+               ramp_up_factor_larmip = (time_in_years-(TIME_INIT0)) &
+                                       /(TIME_RAMP_UP_LARMIP)
+
+               ramp_up_factor_larmip = max(min(ramp_up_factor_larmip, &
+                                               1.0_dp), 0.0_dp)
+                                               ! constrain to interval [0,1]
+
+               ab_anom_larmip_val = ab_anom_larmip_val * ramp_up_factor_larmip
+
+            end if
 
 #endif
+
+            Q_bm(j,i) = Q_bm(j,i) + ab_anom_larmip_val
+
+         end if
 
 !  ------ Melting rate over abyssal ocean
 

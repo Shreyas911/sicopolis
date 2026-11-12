@@ -2234,6 +2234,9 @@ if ( (trim(adjustl(LARMIP_REGIONS_FILE)) /= 'none') &
    write(10, fmt=trim(fmt3)) 'LARMIP_QBM_ANOM_3 =', larmip_qbm_anom_aux(3)
    write(10, fmt=trim(fmt3)) 'LARMIP_QBM_ANOM_4 =', larmip_qbm_anom_aux(4)
    write(10, fmt=trim(fmt3)) 'LARMIP_QBM_ANOM_5 =', larmip_qbm_anom_aux(5)
+#if (defined(TIME_RAMP_UP_LARMIP))
+   write(10, fmt=trim(fmt3)) 'TIME_RAMP_UP_LARMIP =', TIME_RAMP_UP_LARMIP
+#endif
    write(10, fmt=trim(fmt1)) ' '
 end if
 #endif
