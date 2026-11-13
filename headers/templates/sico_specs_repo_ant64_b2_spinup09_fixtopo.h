@@ -4,7 +4,7 @@
 
 !-------- Basic settings --------
 
-#define RUN_SPECS_HEADER_LAST_CHANGED '2026-10-03'
+#define RUN_SPECS_HEADER_LAST_CHANGED '2026-11-12'
 !                      Date of last change
 
 !-------- Domain --------
@@ -1438,6 +1438,14 @@
 !                       for LARMIP regions 1-5,
 !                       in m/a ice equiv.
 !                       (for FLOATING_ICE_BASAL_MELTING>=4)
+
+#define TIME_RAMP_UP_LARMIP 0.0d0
+!                       Ramp-up time (in a) for ice-shelf basal melting anomaly:
+!                       Anomaly starts gradually between the inital time
+!                       (TIME_INIT0) and the initial time plus the ramp-up time
+!                       (TIME_INIT0+TIME_RAMP_UP_LARMIP).
+!                       Set to 0.0d0 for immediate start
+!                       of basal melting anomaly (no gradual ramp-up).
 
 !-------- Data output --------
 
