@@ -4,7 +4,7 @@
 
 !-------- Basic settings --------
 
-#define RUN_SPECS_HEADER_LAST_CHANGED '2025-06-29'
+#define RUN_SPECS_HEADER_LAST_CHANGED '2026-11-12'
 !                      Date of last change
 
 !-------- Domain --------
@@ -416,6 +416,18 @@
 !                         for the regularized Nye-Glen flow law
 !                         (in Pa; only for FLOW_LAW==1 and FIN_VISC==2)
 
+#define SM_COEFF0 0.3862d0
+#define SM_COEFF1 0.3704d0
+#define SM_COEFF2 0.0343d0
+!                         Coefficients for the Smith-Morland flow law
+!                         (dimensionless, only for FLOW_LAW==4)
+
+#define D_E_MIN 0.0d0
+!                         Minimum value for the effective strain rate (in a-1)
+!                         for flow-law regularization
+!                         (alternative to FIN_VISC=2/SIGMA_RES,
+!                          affects only non-SIA dynamics).
+
 !-------- Flow enhancement factor --------
 
 #define ENHMOD 1
@@ -611,7 +623,10 @@
 
 #define OCEAN_CONNECTIVITY 1
 !                         0 : Ocean connectivity not enforced.
-!                         1 : Ocean connectivity enforced.
+!                         1 : Ocean connectivity enforced by 8-connectivity
+!                             (via cell edges and corners).
+!                         2 : Ocean connectivity enforced by 4-connectivity
+!                             (via cell edges only).
 
 #define H_ISOL_MAX 1000.0d0
 !                         Maximum thickness of isolated ice points (in m)
@@ -1045,8 +1060,13 @@
 !-------- Ice-shelf collapse masks --------
 
 #define ICE_SHELF_COLLAPSE_MASK 0
-!                         0 : No ice-shelf collapse masks provided
-!                         1 : Ice-shelf collapse masks provided
+!                       0 : No ice-shelf collapse masks provided
+!                       1 : Ice-shelf collapse masks provided
+
+#define ICE_SHELF_COLLAPSE_LOCATION 2
+!                       1 : Ice-shelf collapse applied everywhere
+!                       2 : Ice-shelf collapse applied only at the calving front
+!                       (for ICE_SHELF_COLLAPSE_MASK==1)
 
 #define ICE_SHELF_COLLAPSE_MASK_DIR 'none'
 !                       Directory for the
@@ -1057,12 +1077,6 @@
 !                       NetCDF files containing the
 !                       yearly ice-shelf collapse masks
 !                       (without final year number and .nc extension)
-!                       (for ICE_SHELF_COLLAPSE_MASK==1)
-
-#define ICE_SHELF_COLLAPSE_MASK_H_REF_FILE 'none'
-!                       NetCDF file containing the
-!                       reference ice thickness for the
-!                       yearly ice-shelf collapse masks
 !                       (for ICE_SHELF_COLLAPSE_MASK==1)
 
 #define ICE_SHELF_COLLAPSE_MASK_TIME_MIN -9999
@@ -1098,10 +1112,13 @@
 !                           computed by flux routing scheme
 
 #define MELT_DRAIN 0
-!                       Input for water film under grounded ice
-!                       (only for BASAL_HYDROLOGY==1):
-!                       0 : Basal meltwater only
-!                       1 : Basal meltwater plus surface runoff
+!                       Fraction of surface meltwater that drains to the base
+!                       and contributes to the water film under grounded ice
+!                       (real number between 0.0d0 and 1.0d0 or integer 0/1,
+!                       only for BASAL_HYDROLOGY==1).
+!                       If 0, only basal meltwater contributes.
+!                       If 1, basal meltwater plus 100% of surface meltwater
+!                       contribute.
 
 !-------- Basal sliding --------
 
@@ -1110,11 +1127,14 @@
 !                       1 : Weertman-Budd sliding law (v_b ~ tau_b^p/N_b^q)
 
 #define N_SLIDE_REGIONS 1
-!                       Number of regions with different sliding laws
+!                       Number of regions with different sliding laws.
+!                       If set to 9999, the dimensionless sliding coefficient
+!                       will be read as a 2D array from the file
+!                       'C_SLIDE_DIMLESS_FILE'.
 
 #define SLIDE_REGIONS_FILE 'none'
 !                       File defining the regions for the sliding laws
-!                       (only for N_SLIDE_REGIONS > 1)
+!                       (only for 1 < N_SLIDE_REGIONS < 9999)
 
 #define BASAL_WATER_PRESSURE 2
 !                       Basal water pressure:
@@ -1124,7 +1144,8 @@
 
 #define C_SLIDE_DIMLESS 1.12d0
 !                       Sliding coefficient (dimensionless)
-!                       (N_SLIDE_REGIONS separate values).
+!                       (N_SLIDE_REGIONS separate values,
+!                        only for N_SLIDE_REGIONS < 9999).
 
 !                       [If needed, the underlying scaling can be defined by the
 !                       parameters TAU_BAS_SCALE, N_BAS_SCALE and V_BAS_SCALE
@@ -1132,6 +1153,10 @@
 !                       and sliding velocity (m/a), respectively.
 !                       However, if they are undefined, default values
 !                       for the scaling are used, which are usually fine.]
+
+#define C_SLIDE_DIMLESS_FILE 'none'
+!                       File containing the dimensionless sliding coefficient
+!                       as a 2D array (only for N_SLIDE_REGIONS==9999)
 
 #define C_SLIDE_FILTER_WIDTH 0.0d0
 !                       Filtering width (spatial smoothing by Gaussian filter)
@@ -1235,8 +1260,13 @@
 !                       5 : Sector-wise parameterization as a function of the
 !                           thermal forcing, by
 !                           Greve and Galton-Fenzi (doi: 10.5281/zenodo.4766982)
-!                       6 : Sector-wise parameterization as a function of the
-!                           thermal forcing, by ISMIP6-Antarctica
+!                       6 : Sector-wise quadratic parameterization as a function
+!                           of the thermal forcing, by ISMIP6-Antarctica
+!                       7 : Sector-wise quadratic parameterization as a function
+!                           of the thermal forcing, by ISMIP7-Antarctica
+!                       8 : Sector-wise power relationship,
+!                             Q_bm = lambda*Gamma*TF^alpha,
+!                           by Galton-Fenzi (2026, Sci Adv, submitted)
 
 #define QBM_FLOAT_1 2.0d0
 !                       Basal melting rate for the continental shelf,
@@ -1269,92 +1299,153 @@
 !                       Exponent alpha of the thermal forcing
 !                       (for FLOATING_ICE_BASAL_MELTING==4)
 
+#define PARAM_LOCAL_SEMILOCAL 1
+!                       1 : Quadratic local parameterization
+!                       2 : Quadratic semi-local parameterization
+!                       (for FLOATING_ICE_BASAL_MELTING==6, 7)
+
 #define N_BM_REGIONS 16
 !                       Number of basal-melting regions
-!                       (for FLOATING_ICE_BASAL_MELTING==6)
+!                       (for FLOATING_ICE_BASAL_MELTING==6, 7)
 
-#define BM_REGIONS_FILE 'ismip6_imbie2_basin_numbers_64km.dat'
+#define BM_REGIONS_FILE 'ismip7_imbie_basins_AIS_obs_ocean_v3_64km.nc'
 !                       File defining the regions
 !                       (only for N_BM_REGIONS > 1,
-!                        for FLOATING_ICE_BASAL_MELTING==6)
+!                        for FLOATING_ICE_BASAL_MELTING==6, 7)
 
-#define GAMMA0_BM 1.4477d+04
-!                       Basal melting coefficient,
-!                       in m/a water equiv.
-!                       (N_BM_REGIONS separate values,
-!                        for FLOATING_ICE_BASAL_MELTING==6)
+#define GAMMA0_BM 8.5d-05
+!                       Basal melting coefficient
+!                       (a single value, or N_BM_REGIONS separate values;
+!                        for FLOATING_ICE_BASAL_MELTING==6
+!                                                 -> in m/a water equiv.,
+!                        or for FLOATING_ICE_BASAL_MELTING==7
+!                                                 -> dimensionless)
 
-#define DELTA_TF_BM [ -0.1592d0,  0.5716d0,  0.1316d0,  0.5141d0,  0.6999d0, \
-                       0.2711d0,  0.0760d0, -0.1193d0,  0.4328d0,  1.0665d0, \
-                      -0.0054d0, -0.6644d0, -0.0553d0, -0.1235d0, -0.0588d0, \
-                       0.1001d0 ]
+#define DELTA_TF_BM [ -0.76d0, -0.08d0, -0.04d0,  0.20d0, -0.80d0, \
+                      -0.36d0, -0.72d0, -0.20d0,  0.28d0,  0.96d0, \
+                      -0.16d0, -0.80d0, -0.28d0, -0.08d0, -0.12d0, \
+                       0.12d0 ]
 !                       Thermal forcing offset, in K
 !                       (N_BM_REGIONS separate values,
-!                        for FLOATING_ICE_BASAL_MELTING==6)
+!                        for FLOATING_ICE_BASAL_MELTING==6, 7)
 
-#define TF_BM_PRESENT_FILE 'ismip6_obs_thermal_forcing_1995-2017_64km_60m.nc'
+#define SLOPE_MEAN_ICE_DRAFT 5.11173d-03
+!                       Mean slope of the ice-shelf draft
+!                       (for FLOATING_ICE_BASAL_MELTING==7)
+
+#define TF_BM_PRESENT_FILE 'ismip7_tf_AIS_obs_ocean_climatology_zhou_annual_06_nov_v3_1972-2024_64km_60m.nc'
 !                       Name of the file containing the
 !                       present-day thermal forcing data of the ocean
-!                       (for FLOATING_ICE_BASAL_MELTING==6)
+!                       (for FLOATING_ICE_BASAL_MELTING==6, 7, 8)
 
 #define TF_BM_DIR 'none'
 !                       Directory for the
 !                       yearly thermal forcing data of the ocean
-!                       (for FLOATING_ICE_BASAL_MELTING==6)
+!                       (for FLOATING_ICE_BASAL_MELTING==6, 7, 8)
 
 #define TF_BM_FILES  'none'
 !                       NetCDF files containing the
 !                       yearly thermal forcing data of the ocean
 !                       (without final year number and .nc extension)
 !                       ('none' if no such files are to be specified)
-!                       (for FLOATING_ICE_BASAL_MELTING==6)
+!                       (for FLOATING_ICE_BASAL_MELTING==6, 7, 8)
 
 #define TF_BM_TIME_MIN -9999
 !                       Minimum time of the yearly thermal forcing data
 !                       of the ocean (in year CE)
-!                       (for FLOATING_ICE_BASAL_MELTING==6)
+!                       (for FLOATING_ICE_BASAL_MELTING==6, 7, 8)
 
 #define TF_BM_TIME_MAX 9999
 !                       Maximum time of the yearly thermal forcing data
 !                       of the ocean (in year CE)
-!                       (for FLOATING_ICE_BASAL_MELTING==6)
+!                       (for FLOATING_ICE_BASAL_MELTING==6, 7, 8)
 
 #define ZMIN_TF_BM 30.0d0
 !                       Minimum depth (positive downward) of the
 !                       thermal forcing data, in m
-!                       (for FLOATING_ICE_BASAL_MELTING==6)
+!                       (for FLOATING_ICE_BASAL_MELTING==6, 7, 8)
 
 #define NZ_TF_BM 29
 !                       NZ_TF_BM+1:
 !                       number of equidistant depth points of the
 !                       thermal forcing data
 !                       (index count 0...NZ_TF_BM)
-!                       (for FLOATING_ICE_BASAL_MELTING==6)
+!                       (for FLOATING_ICE_BASAL_MELTING==6, 7, 8)
 
 #define DZ_TF_BM 60.0d0
 !                       Depth spacing of the thermal forcing data, in m
-!                       (for FLOATING_ICE_BASAL_MELTING==6)
+!                       (for FLOATING_ICE_BASAL_MELTING==6, 7, 8)
 
-!  ------ Special ISMIP6 InitMIP setting
+#define SO_BM_PRESENT_FILE 'ismip7_so_AIS_obs_ocean_climatology_zhou_annual_06_nov_v4_1972-2024_64km_60m.nc'
+!                       Name of the file containing the
+!                       present-day salinity data of the ocean
+!                       (for FLOATING_ICE_BASAL_MELTING==7)
+
+#define SO_BM_DIR 'none'
+!                       Directory for the
+!                       yearly salinity data of the ocean
+!                       (for FLOATING_ICE_BASAL_MELTING==7)
+
+#define SO_BM_FILES 'none'
+!                       NetCDF files containing the
+!                       yearly salinity data of the ocean
+!                       (without final year number and .nc extension)
+!                       ('none' if no such files are to be specified)
+!                       (for FLOATING_ICE_BASAL_MELTING==7)
+
+#define SO_BM_TIME_MIN -9999
+!                       Minimum time of the yearly salinity data
+!                       of the ocean (in year CE)
+!                       (for FLOATING_ICE_BASAL_MELTING==7)
+
+#define SO_BM_TIME_MAX 9999
+!                       Maximum time of the yearly salinity data
+!                       of the ocean (in year CE)
+!                       (for FLOATING_ICE_BASAL_MELTING==7)
+
+#define ZMIN_SO_BM 30.0d0
+!                       Minimum depth (positive downward) of the
+!                       salinity data, in m
+!                       (for FLOATING_ICE_BASAL_MELTING==7)
+
+#define NZ_SO_BM 29
+!                       NZ_SO_BM+1:
+!                       number of equidistant depth points of the
+!                       salinity data
+!                       (index count 0...NZ_SO_BM)
+!                       (for FLOATING_ICE_BASAL_MELTING==7)
+
+#define DZ_SO_BM 60.0d0
+!                       Depth spacing of the salinity data, in m
+!                       (for FLOATING_ICE_BASAL_MELTING==7)
+
+!  ------ Special ISMIP6 InitMIP and ISMIP6/7 LARMIP settings
 
 #define INITMIP_BMB_ANOM_FILE 'basal_melt_anomaly_64km_ISMIP6.nc'
 !                       Name of the file containing the
 !                       ice-shelf basal melting anomaly for ISMIP6 InitMIP
-!                       (for FLOATING_ICE_BASAL_MELTING==4,5,6;
+!                       (for FLOATING_ICE_BASAL_MELTING>=4;
 !                        'none' if not used)
 
 #define LARMIP_REGIONS_FILE 'none'
 !                       Name of the file containing the
-!                       regions for ISMIP6 LARMIP
-!                       (for FLOATING_ICE_BASAL_MELTING==4,5,6;
+!                       regions for ISMIP6/7 LARMIP
+!                       (for FLOATING_ICE_BASAL_MELTING>=4;
 !                        'none' if not used)
 
 #define LARMIP_QBM_ANOM [ 0.0d0, 0.0d0, 0.0d0, 0.0d0, 0.0d0 ]
 !                       Ice-shelf basal melting rate anomaly
-!                       for LARMIP regions 1-5
-!                       (EAIS, Ross, Amundsen, Weddell, Peninsula),
+!                       for LARMIP regions 1-5,
 !                       in m/a ice equiv.
-!                       (for FLOATING_ICE_BASAL_MELTING==4,5,6)
+!                       (for FLOATING_ICE_BASAL_MELTING>=4)
+
+#define TIME_RAMP_UP_LARMIP 0.0d0
+!                       Ramp-up time (in a) for ice-shelf basal melting anomaly:
+!                       Anomaly starts gradually between the inital time
+!                       (TIME_INIT0) and the initial time plus the ramp-up time
+!                       (TIME_INIT0+TIME_RAMP_UP_LARMIP).
+!                       Set to 0.0d0 for immediate start
+!                       of basal melting anomaly (no gradual ramp-up).
 
 !-------- Data output --------
 

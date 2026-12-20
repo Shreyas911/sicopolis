@@ -2,7 +2,7 @@
 !
 !  Program   : m a k e _ i s m i p _ o u t p u t . F 9 0
 !
-!! Generating ISMIP6 output from the time-dependent NetCDF data produced by
+!! Generating ISMIP7 output from the time-dependent NetCDF data produced by
 !! SICOPOLIS.
 !!
 !!##### Authors
@@ -30,14 +30,20 @@
 
 !-------- Settings --------
 
-#define TIME_UNIT 2
-!                     Time unit of ISMIP6 output to be generated:
+#define TIME_UNIT 1
+!                     Time unit of ISMIP7 output to be generated:
 !                      1 - days for time itself, seconds for other
-!                          time-dependent variables (ISMIP6 default)
+!                          time-dependent variables (ISMIP6/7 default)
 !                      2 - years
 
-#define YEAR_REF 1990
-!                     Reference year for the day count (for TIME_UNIT==1)
+#define CALENDAR 3
+!                     Calendar (for TIME_UNIT==1):
+!                      1 - 360_day (used for SICOPOLIS ISMIP6 simulations)
+!                      2 - 365_day
+!                      3 - standard (Gregorian) (ISMIP7)
+
+#define YEAR_BASE 1850
+!                     Base year for the day count (for TIME_UNIT==1)
 
 !-------- Inclusion of specification header --------
 
@@ -48,27 +54,92 @@
 !-------------------------------------------------------------------------------
 module make_ismip_output_common
 
-integer, parameter :: i4b = selected_int_kind(9)   ! 4-byte integers
-integer, parameter :: sp  = kind(1.0)              ! single-precision reals
-integer, parameter :: dp  = kind(1.0d0)            ! double-precision reals
+  integer, parameter :: i4b = selected_int_kind(9)   ! 4-byte integers
+  integer, parameter :: sp  = kind(1.0)              ! single-precision reals
+  integer, parameter :: dp  = kind(1.0d0)            ! double-precision reals
 
-integer(i4b)            :: ndat = 0
-integer(i4b), parameter :: ndat_max = 9999
+  integer(i4b)            :: ndat = 0
+  integer(i4b), parameter :: ndat_max = 9999
 
-real(dp), parameter :: no_value_large_dp = 1.0e+20_dp
-real(dp), parameter :: no_value_neg_dp = -9999.0_dp
-real(dp), parameter :: eps_dp = 1.0e-05_dp
+  real(dp), parameter :: r_no_value_neg_dp = -9999.0_dp
+  real(dp), parameter :: eps = 1.0e-05_dp
 
 end module make_ismip_output_common
 
 !-------------------------------------------------------------------------------
+!> Date conversion for the Gregorian calendar.
+!-------------------------------------------------------------------------------
+module date_conversion
+
+  use make_ismip_output_common
+
+contains
+
+  pure elemental function days_since_base_year(year_ce) result(days)
+
+    implicit none
+
+    real(dp), intent(in) :: year_ce
+
+    integer(i4b) :: y, base_year
+    real(dp)     :: days
+    real(dp)     :: frac, days_year
+
+    base_year = YEAR_BASE
+    y = floor(year_ce)
+    frac = year_ce - real(y, dp)
+
+    days = real(y - base_year, dp) * 365.0_dp &
+         + real(count_leaps(y) - count_leaps(base_year), dp)
+
+    if (is_leap(y)) then
+       days_year = 366.0_dp
+    else
+       days_year = 365.0_dp
+    end if
+
+    days = days + (frac * days_year)
+
+  end function days_since_base_year
+
+  pure elemental function is_leap(year) result(leap)
+
+    implicit none
+
+    integer(i4b), intent(in) :: year
+
+    logical :: leap
+
+    leap = (mod(year, 4) == 0 .and. mod(year, 100) /= 0) &
+                              .or. (mod(year, 400) == 0)
+
+  end function is_leap
+
+  pure elemental function count_leaps(year) result(leaps)
+
+    implicit none
+
+    integer(i4b), intent(in) :: year
+
+    integer(i4b) :: leaps
+    integer(i4b) :: y
+
+    y = year - 1
+    leaps = (y / 4) - (y / 100) + (y / 400)
+
+  end function count_leaps
+
+end module date_conversion
+
+!-------------------------------------------------------------------------------
 !> Main program:
-!! Generating ISMIP6 output from the time-dependent NetCDF data produced by
+!! Generating ISMIP7 output from the time-dependent NetCDF data produced by
 !! SICOPOLIS.
 !-------------------------------------------------------------------------------
 program make_ismip_output
 
 use make_ismip_output_common
+use date_conversion
 
 implicit none
 
@@ -97,12 +168,15 @@ real(dp)           :: y_val(0:JMAX)
 real(dp)           :: lon_val(0:IMAX,0:JMAX)
 real(dp)           :: lat_val(0:IMAX,0:JMAX)
 real(dp)           :: lim_val
+real(dp)           :: limgr_val
+real(dp)           :: limfl_val
 real(dp)           :: limnsw_val
 real(dp)           :: iareagr_val
 real(dp)           :: iareafl_val
 real(dp)           :: dlimdt_val
 real(dp)           :: tendacabf_val
 real(dp)           :: tendlibmassbf_val
+real(dp)           :: tendlibmassbfgr_val
 real(dp)           :: tendlibmassbffl_val
 real(dp)           :: tendlicalvf_val
 real(dp)           :: tendlifmassbf_val
@@ -120,18 +194,22 @@ real(dp)           :: dlithkdt_val(0:IMAX,0:JMAX)
 real(dp)           :: xvelsurf_val(0:IMAX,0:JMAX)
 real(dp)           :: yvelsurf_val(0:IMAX,0:JMAX)
 real(dp)           :: zvelsurf_val(0:IMAX,0:JMAX)
-real(dp)           :: horvelsurf_val(0:IMAX,0:JMAX)
+real(dp)           :: hvelsurf_val(0:IMAX,0:JMAX)
 real(dp)           :: xvelbase_val(0:IMAX,0:JMAX)
 real(dp)           :: yvelbase_val(0:IMAX,0:JMAX)
 real(dp)           :: zvelbase_val(0:IMAX,0:JMAX)
-real(dp)           :: horvelbase_val(0:IMAX,0:JMAX)
+real(dp)           :: hvelbase_val(0:IMAX,0:JMAX)
 real(dp)           :: xvelmean_val(0:IMAX,0:JMAX)
 real(dp)           :: yvelmean_val(0:IMAX,0:JMAX)
-real(dp)           :: horvelmean_val(0:IMAX,0:JMAX)
+real(dp)           :: hvelmean_val(0:IMAX,0:JMAX)
 real(dp)           :: litemptop_val(0:IMAX,0:JMAX)
+real(dp)           :: litempavg_val(0:IMAX,0:JMAX)
 real(dp)           :: litempbot_val(0:IMAX,0:JMAX)
 real(dp)           :: litempbotgr_val(0:IMAX,0:JMAX)
 real(dp)           :: litempbotfl_val(0:IMAX,0:JMAX)
+real(dp)           :: litempgrad_val(0:IMAX,0:JMAX)
+real(dp)           :: litempgradgr_val(0:IMAX,0:JMAX)
+real(dp)           :: litempgradfl_val(0:IMAX,0:JMAX)
 real(dp)           :: strbasemag_val(0:IMAX,0:JMAX)
 real(dp)           :: licalvf_val(0:IMAX,0:JMAX)
 real(dp)           :: lifmassbf_val(0:IMAX,0:JMAX)
@@ -181,9 +259,9 @@ do n_variable_type = 1, 2
 
 #if (OUTPUT==1 || OUTPUT==3)
       if (flag_init_output) then
-         ndat = floor((TIME_END0-TIME_INIT0)/DTIME_OUT0+eps_dp)+1
+         ndat = floor(((TIME_END0)-(TIME_INIT0))/(DTIME_OUT0)+eps)+1
       else
-         ndat = floor((TIME_END0-TIME_INIT0)/DTIME_OUT0+eps_dp)
+         ndat = floor(((TIME_END0)-(TIME_INIT0))/(DTIME_OUT0)+eps)
       end if
 #elif (OUTPUT==2)
       ndat = N_OUTPUT
@@ -195,9 +273,9 @@ do n_variable_type = 1, 2
    else if (n_variable_dim == 2) then
 
       if (flag_init_output) then
-         ndat = floor((TIME_END0-TIME_INIT0)/DTIME_SER0+eps_dp)+1
+         ndat = floor(((TIME_END0)-(TIME_INIT0))/(DTIME_SER0)+eps)+1
       else
-         ndat = floor((TIME_END0-TIME_INIT0)/DTIME_SER0+eps_dp)
+         ndat = floor(((TIME_END0)-(TIME_INIT0))/(DTIME_SER0)+eps)
       end if
 
    else
@@ -230,9 +308,10 @@ do n_variable_type = 1, 2
                 year2sec_val, &
                 time_val, year_val, time_bnds_val, x_val, y_val, &
                 lon_val, lat_val, &
-                lim_val, limnsw_val, iareagr_val, iareafl_val, &
+                lim_val, limgr_val, limfl_val, limnsw_val, &
+                iareagr_val, iareafl_val, &
                 dlimdt_val, tendacabf_val, &
-                tendlibmassbf_val, tendlibmassbffl_val, &
+                tendlibmassbf_val, tendlibmassbfgr_val, tendlibmassbffl_val, &
                 tendlicalvf_val, tendlifmassbf_val, &
                 tendligroundf_val, &
                 lithk_val, orog_val, base_val, topg_val, &
@@ -240,11 +319,12 @@ do n_variable_type = 1, 2
                 libmassbf_val, libmassbfgr_val, libmassbffl_val, &
                 hfgeoubed_val, &
                 dlithkdt_val, &
-                xvelsurf_val, yvelsurf_val, zvelsurf_val, horvelsurf_val, &
-                xvelbase_val, yvelbase_val, zvelbase_val, horvelbase_val, &
-                xvelmean_val, yvelmean_val, horvelmean_val, &
-                litemptop_val, &
+                xvelsurf_val, yvelsurf_val, zvelsurf_val, hvelsurf_val, &
+                xvelbase_val, yvelbase_val, zvelbase_val, hvelbase_val, &
+                xvelmean_val, yvelmean_val, hvelmean_val, &
+                litemptop_val, litempavg_val, &
                 litempbot_val, litempbotgr_val, litempbotfl_val, &
+                litempgrad_val, litempgradgr_val, litempgradfl_val, &
                 strbasemag_val, &
                 licalvf_val, lifmassbf_val, ligroundf_val, &
                 sftgif_val, sftgrf_val, sftflf_val)
@@ -269,9 +349,10 @@ do n_variable_type = 1, 2
                     year2sec_val, &
                     time_val, year_val, time_bnds_val, x_val, y_val, &
                     lon_val, lat_val, &
-                    lim_val, limnsw_val, iareagr_val, iareafl_val, &
+                    lim_val, limgr_val, limfl_val, limnsw_val, &
+                    iareagr_val, iareafl_val, &
                     dlimdt_val, tendacabf_val, &
-                    tendlibmassbf_val, tendlibmassbffl_val, &
+                    tendlibmassbf_val, tendlibmassbfgr_val, tendlibmassbffl_val, &
                     tendlicalvf_val, tendlifmassbf_val, &
                     tendligroundf_val, &
                     lithk_val, orog_val, base_val, topg_val, &
@@ -279,11 +360,12 @@ do n_variable_type = 1, 2
                     libmassbf_val, libmassbfgr_val, libmassbffl_val, &
                     hfgeoubed_val, &
                     dlithkdt_val, &
-                    xvelsurf_val, yvelsurf_val, zvelsurf_val, horvelsurf_val, &
-                    xvelbase_val, yvelbase_val, zvelbase_val, horvelbase_val, &
-                    xvelmean_val, yvelmean_val, horvelmean_val, &
-                    litemptop_val, &
+                    xvelsurf_val, yvelsurf_val, zvelsurf_val, hvelsurf_val, &
+                    xvelbase_val, yvelbase_val, zvelbase_val, hvelbase_val, &
+                    xvelmean_val, yvelmean_val, hvelmean_val, &
+                    litemptop_val, litempavg_val, &
                     litempbot_val, litempbotgr_val, litempbotfl_val, &
+                    litempgrad_val, litempgradgr_val, litempgradfl_val, &
                     strbasemag_val, &
                     licalvf_val, lifmassbf_val, ligroundf_val, &
                     sftgif_val, sftgrf_val, sftflf_val)
@@ -316,9 +398,10 @@ subroutine read_nc(run_name, n_variable_dim, n_variable_type, ergnum, n, &
                    year2sec_r, &
                    time_r, year_r, time_bnds_r, x_r, y_r, &
                    lon_r, lat_r, &
-                   lim_r, limnsw_r, iareagr_r, iareafl_r, &
+                   lim_r, limgr_r, limfl_r, limnsw_r, &
+                   iareagr_r, iareafl_r, &
                    dlimdt_r, tendacabf_r, &
-                   tendlibmassbf_r, tendlibmassbffl_r, &
+                   tendlibmassbf_r, tendlibmassbfgr_r, tendlibmassbffl_r, &
                    tendlicalvf_r, tendlifmassbf_r, &
                    tendligroundf_r, &
                    lithk_r, orog_r, base_r, topg_r, &
@@ -326,11 +409,12 @@ subroutine read_nc(run_name, n_variable_dim, n_variable_type, ergnum, n, &
                    libmassbf_r, libmassbfgr_r, libmassbffl_r, &
                    hfgeoubed_r, &
                    dlithkdt_r, &
-                   xvelsurf_r, yvelsurf_r, zvelsurf_r, horvelsurf_r, &
-                   xvelbase_r, yvelbase_r, zvelbase_r, horvelbase_r, &
-                   xvelmean_r, yvelmean_r, horvelmean_r, &
-                   litemptop_r, &
+                   xvelsurf_r, yvelsurf_r, zvelsurf_r, hvelsurf_r, &
+                   xvelbase_r, yvelbase_r, zvelbase_r, hvelbase_r, &
+                   xvelmean_r, yvelmean_r, hvelmean_r, &
+                   litemptop_r, litempavg_r, &
                    litempbot_r, litempbotgr_r, litempbotfl_r, &
+                   litempgrad_r, litempgradgr_r, litempgradfl_r, &
                    strbasemag_r, &
                    licalvf_r, lifmassbf_r, ligroundf_r, &
                    sftgif_r, sftgrf_r, sftflf_r)
@@ -361,12 +445,15 @@ real(dp),          intent(out) :: y_r(0:JMAX)
 real(dp),          intent(out) :: lon_r(0:IMAX,0:JMAX)
 real(dp),          intent(out) :: lat_r(0:IMAX,0:JMAX)
 real(dp),          intent(out) :: lim_r
+real(dp),          intent(out) :: limgr_r
+real(dp),          intent(out) :: limfl_r
 real(dp),          intent(out) :: limnsw_r
 real(dp),          intent(out) :: iareagr_r
 real(dp),          intent(out) :: iareafl_r
 real(dp),          intent(out) :: dlimdt_r
 real(dp),          intent(out) :: tendacabf_r
 real(dp),          intent(out) :: tendlibmassbf_r
+real(dp),          intent(out) :: tendlibmassbfgr_r
 real(dp),          intent(out) :: tendlibmassbffl_r
 real(dp),          intent(out) :: tendlicalvf_r
 real(dp),          intent(out) :: tendlifmassbf_r
@@ -384,18 +471,22 @@ real(dp),          intent(out) :: dlithkdt_r(0:IMAX,0:JMAX)
 real(dp),          intent(out) :: xvelsurf_r(0:IMAX,0:JMAX)
 real(dp),          intent(out) :: yvelsurf_r(0:IMAX,0:JMAX)
 real(dp),          intent(out) :: zvelsurf_r(0:IMAX,0:JMAX)
-real(dp),          intent(out) :: horvelsurf_r(0:IMAX,0:JMAX)
+real(dp),          intent(out) :: hvelsurf_r(0:IMAX,0:JMAX)
 real(dp),          intent(out) :: xvelbase_r(0:IMAX,0:JMAX)
 real(dp),          intent(out) :: yvelbase_r(0:IMAX,0:JMAX)
 real(dp),          intent(out) :: zvelbase_r(0:IMAX,0:JMAX)
-real(dp),          intent(out) :: horvelbase_r(0:IMAX,0:JMAX)
+real(dp),          intent(out) :: hvelbase_r(0:IMAX,0:JMAX)
 real(dp),          intent(out) :: xvelmean_r(0:IMAX,0:JMAX)
 real(dp),          intent(out) :: yvelmean_r(0:IMAX,0:JMAX)
-real(dp),          intent(out) :: horvelmean_r(0:IMAX,0:JMAX)
+real(dp),          intent(out) :: hvelmean_r(0:IMAX,0:JMAX)
 real(dp),          intent(out) :: litemptop_r(0:IMAX,0:JMAX)
+real(dp),          intent(out) :: litempavg_r(0:IMAX,0:JMAX)
 real(dp),          intent(out) :: litempbot_r(0:IMAX,0:JMAX)
 real(dp),          intent(out) :: litempbotgr_r(0:IMAX,0:JMAX)
 real(dp),          intent(out) :: litempbotfl_r(0:IMAX,0:JMAX)
+real(dp),          intent(out) :: litempgrad_r(0:IMAX,0:JMAX)
+real(dp),          intent(out) :: litempgradgr_r(0:IMAX,0:JMAX)
+real(dp),          intent(out) :: litempgradfl_r(0:IMAX,0:JMAX)
 real(dp),          intent(out) :: strbasemag_r(0:IMAX,0:JMAX)
 real(dp),          intent(out) :: licalvf_r(0:IMAX,0:JMAX)
 real(dp),          intent(out) :: lifmassbf_r(0:IMAX,0:JMAX)
@@ -407,7 +498,7 @@ character(len=64), intent(out) :: mapping_grid_mapping_name_r
 character(len=64), intent(out) :: mapping_ellipsoid_r
 
 integer(i4b)       :: i, j
-real(dp)           :: year_to_year_or_sec
+real(dp)           :: year_to_year_or_sec, year2day
 character(len=256) :: filename, filename_with_path
 character(len=256) :: ch_msg
 character, parameter :: end_of_line = char(10)
@@ -415,26 +506,31 @@ character, parameter :: end_of_line = char(10)
 
 integer(i4b), dimension(0:IMAX,0:JMAX) :: mask_erg
 real(dp) :: year2sec_erg=0.0_dp, time_erg=0.0_dp, &
-            V_tot_erg=0.0_dp, V_af_erg=0.0_dp, &
+            V_tot_erg=0.0_dp, V_grounded_erg=0.0_dp, V_floating_erg=0.0_dp, &
+            V_af_erg=0.0_dp, &
             A_grounded_erg=0.0_dp, A_floating_erg=0.0_dp, &
             dV_dt_erg=0.0_dp, Q_s_erg=0.0_dp, &
-            bmb_tot_erg=0.0_dp, bmb_fl_tot_erg=0.0_dp, &
-            calv_tot_erg=0.0_dp, &
+            bmb_tot_erg=0.0_dp, &
+            bmb_gr_tot_erg=0.0_dp, bmb_fl_tot_erg=0.0_dp, &
+            calv_tot_erg=0.0_dp, front_melt_tot_erg=0.0_dp, &
+            q_gl_tot_erg=0.0_dp, &
             xi_erg(0:IMAX), eta_erg(0:JMAX), &
             sigma_level_c_erg(0:KCMAX), sigma_level_t_erg(0:KTMAX), &
             sigma_level_r_erg(0:KRMAX)
 real(dp), dimension(0:IMAX,0:JMAX) :: lon_erg, lat_erg, &
+            sftgif_erg, sftgrf_erg, sftflf_erg, &
             H_erg, zs_erg, zb_erg, zl_erg, zl0_erg, &
-            as_perp_apl_erg, Q_b_apl_erg, calving_apl_erg, &
+            as_perp_apl_erg, Q_b_apl_erg, &
+            calving_apl_erg, frontal_melting_apl_erg, q_gl_g_erg, &
             q_geo_erg, &
             dH_dtau_erg, &
             vx_s_g_erg, vy_s_g_erg, vz_s_erg, vh_s_erg, &
             vx_b_g_erg, vy_b_g_erg, vz_b_erg, vh_b_erg, &
             vx_m_g_erg, vy_m_g_erg,           vh_m_erg, &
-            temp_s_erg, temp_b_erg, temph_b_erg, &
+            temp_s_erg, temp_mean_erg, temp_b_erg, temph_b_erg, &
+            dtemp_dz_b_erg, &
             H_w_erg, p_b_w_erg, &
-            tau_dr_erg, tau_b_erg, &
-            q_gl_g_erg
+            tau_dr_erg, tau_b_erg
 
 integer(i4b) :: ios
 integer(i4b) :: istat, istat1, istat2
@@ -456,7 +552,18 @@ character(len=64) :: ch_aux
 real(dp), parameter :: T0  = 273.15_dp
 real(dp), parameter :: rho = 910.0_dp
 
-real(dp), parameter :: year2day = 360.0_dp   ! 360_day calendar used
+!-------- Year-to-day conversion --------
+
+#if (CALENDAR==1)
+year2day = 360.0_dp  ! 360_day calendar
+#elif (CALENDAR==2)
+year2day = 365.0_dp  ! 365_day calendar
+#elif (CALENDAR==3)
+year2day = 365.2425_dp  ! Gregorian calendar
+#else
+ch_msg = ' >>> read_nc: ''CALENDAR'' must be between ''1'' and ''3''!'
+call write_message(ch_msg, 'error')
+#endif
 
 !-------- Name of file --------
 
@@ -502,14 +609,14 @@ mapping_r = 1                     ! initial value
 mapping_grid_mapping_name_r = 'xxx'   ! initial value
 mapping_ellipsoid_r         = 'xxx'   ! initial value
 
-mapping_semi_major_axis_r     = no_value_neg_dp   ! initial value
-mapping_inv_flattening_r      = no_value_neg_dp   ! initial value
-mapping_radius_of_sphere_r    = no_value_neg_dp   ! initial value
-mapping_latitude_origin_r     = no_value_neg_dp   ! initial value
-mapping_standard_parallel_r   = no_value_neg_dp   ! initial value
-mapping_reference_longitude_r = no_value_neg_dp   ! initial value
-mapping_false_E_r             = no_value_neg_dp   ! initial value
-mapping_false_N_r             = no_value_neg_dp   ! initial value
+mapping_semi_major_axis_r     = r_no_value_neg_dp   ! initial value
+mapping_inv_flattening_r      = r_no_value_neg_dp   ! initial value
+mapping_radius_of_sphere_r    = r_no_value_neg_dp   ! initial value
+mapping_latitude_origin_r     = r_no_value_neg_dp   ! initial value
+mapping_standard_parallel_r   = r_no_value_neg_dp   ! initial value
+mapping_reference_longitude_r = r_no_value_neg_dp   ! initial value
+mapping_false_E_r             = r_no_value_neg_dp   ! initial value
+mapping_false_N_r             = r_no_value_neg_dp   ! initial value
 
 if (n_variable_dim == 1) then
 
@@ -654,6 +761,39 @@ else
    call write_message(ch_msg, 'error')
 end if
 
+istat = nf90_inq_varid(ncid, 'sftgif', ncv)
+if (istat == nf90_noerr) then
+   call check( nf90_get_var(ncid, ncv, sftgif_erg) )
+else
+   ch_msg = ' >>> read_nc: Variable ''sftgif'' ' &
+          //               end_of_line &
+          //'              not available in read nc file!'
+   call write_message(ch_msg, 'warning')
+   sftgif_erg = -9.999e+03_dp   ! negative dummy value
+end if
+
+istat = nf90_inq_varid(ncid, 'sftgrf', ncv)
+if (istat == nf90_noerr) then
+   call check( nf90_get_var(ncid, ncv, sftgrf_erg) )
+else
+   ch_msg = ' >>> read_nc: Variable ''sftgrf'' ' &
+          //               end_of_line &
+          //'              not available in read nc file!'
+   call write_message(ch_msg, 'warning')
+   sftgrf_erg = -9.999e+03_dp   ! negative dummy value
+end if
+
+istat = nf90_inq_varid(ncid, 'sftflf', ncv)
+if (istat == nf90_noerr) then
+   call check( nf90_get_var(ncid, ncv, sftflf_erg) )
+else
+   ch_msg = ' >>> read_nc: Variable ''sftflf'' ' &
+          //               end_of_line &
+          //'              not available in read nc file!'
+   call write_message(ch_msg, 'warning')
+   sftflf_erg = -9.999e+03_dp   ! negative dummy value
+end if
+
 istat = nf90_inq_varid(ncid, 'H', ncv)
 if (istat == nf90_noerr) then
    call check( nf90_get_var(ncid, ncv, H_erg) )
@@ -732,7 +872,18 @@ else
           //               end_of_line &
           //'              not available in read nc file.'
    call write_message(ch_msg, 'warning')
-   calving_apl_erg = no_value_large_dp
+   calving_apl_erg = real(NF90_FILL_FLOAT,dp)
+end if
+
+istat = nf90_inq_varid(ncid, 'frontal_melting_apl', ncv)
+if (istat == nf90_noerr) then
+   call check( nf90_get_var(ncid, ncv, frontal_melting_apl_erg) )
+else
+   ch_msg = ' >>> read_nc: Variable ''frontal_melting_apl'' ' &
+          //               end_of_line &
+          //'              not available in read nc file.'
+   call write_message(ch_msg, 'warning')
+   frontal_melting_apl_erg = real(NF90_FILL_FLOAT,dp)
 end if
 
 istat = nf90_inq_varid(ncid, 'q_geo', ncv)
@@ -875,6 +1026,16 @@ else
    call write_message(ch_msg, 'error')
 end if
 
+istat = nf90_inq_varid(ncid, 'temp_mean', ncv)
+if (istat == nf90_noerr) then
+   call check( nf90_get_var(ncid, ncv, temp_mean_erg) )
+else
+   ch_msg = ' >>> read_nc: Variable ''temp_mean'' ' &
+          //               end_of_line &
+          //'              not available in read nc file!'
+   call write_message(ch_msg, 'error')
+end if
+
 istat = nf90_inq_varid(ncid, 'temp_b', ncv)
 if (istat == nf90_noerr) then
    call check( nf90_get_var(ncid, ncv, temp_b_erg) )
@@ -890,6 +1051,16 @@ if (istat == nf90_noerr) then
    call check( nf90_get_var(ncid, ncv, temph_b_erg) )
 else
    ch_msg = ' >>> read_nc: Variable ''temph_b'' ' &
+          //               end_of_line &
+          //'              not available in read nc file!'
+   call write_message(ch_msg, 'error')
+end if
+
+istat = nf90_inq_varid(ncid, 'dtemp_dz_b', ncv)
+if (istat == nf90_noerr) then
+   call check( nf90_get_var(ncid, ncv, dtemp_dz_b_erg) )
+else
+   ch_msg = ' >>> read_nc: Variable ''dtemp_dz_b'' ' &
           //               end_of_line &
           //'              not available in read nc file!'
    call write_message(ch_msg, 'error')
@@ -1003,6 +1174,26 @@ else
    call write_message(ch_msg, 'error')
 end if
 
+istat = nf90_inq_varid(ncid, 'V_grounded', ncv)
+if (istat == nf90_noerr) then
+   call check( nf90_get_var(ncid, ncv, V_grounded_erg, start=nc1cor) )
+else
+   ch_msg = ' >>> read_nc: Variable ''V_grounded'' ' &
+          //               end_of_line &
+          //'              not available in read nc file!'
+   call write_message(ch_msg, 'error')
+end if
+
+istat = nf90_inq_varid(ncid, 'V_floating', ncv)
+if (istat == nf90_noerr) then
+   call check( nf90_get_var(ncid, ncv, V_floating_erg, start=nc1cor) )
+else
+   ch_msg = ' >>> read_nc: Variable ''V_floating'' ' &
+          //               end_of_line &
+          //'              not available in read nc file!'
+   call write_message(ch_msg, 'error')
+end if
+
 istat = nf90_inq_varid(ncid, 'V_af', ncv)
 if (istat == nf90_noerr) then
    call check( nf90_get_var(ncid, ncv, V_af_erg, start=nc1cor) )
@@ -1063,19 +1254,24 @@ else
    call write_message(ch_msg, 'error')
 end if
 
-istat1 = nf90_inq_varid(ncid, 'bmb_fl_tot', ncv)
-if (istat1 == nf90_noerr) then
+istat = nf90_inq_varid(ncid, 'bmb_gr_tot', ncv)
+if (istat == nf90_noerr) then
+   call check( nf90_get_var(ncid, ncv, bmb_gr_tot_erg, start=nc1cor) )
+else
+   ch_msg = ' >>> read_nc: Variable ''bmb_gr_tot'' ' &
+          //               end_of_line &
+          //'              not available in read nc file!'
+   call write_message(ch_msg, 'error')
+end if
+
+istat = nf90_inq_varid(ncid, 'bmb_fl_tot', ncv)
+if (istat == nf90_noerr) then
    call check( nf90_get_var(ncid, ncv, bmb_fl_tot_erg, start=nc1cor) )
 else
-   istat2 = nf90_inq_varid(ncid, 'bmb_si_tot', ncv)   ! obsolete name
-   if (istat2 == nf90_noerr) then
-      call check( nf90_get_var(ncid, ncv, bmb_fl_tot_erg, start=nc1cor) )
-   else
-      ch_msg = ' >>> read_nc: Variable ''bmb_fl_tot'' ' &
-             //               end_of_line &
-             //'              not available in read nc file!'
-      call write_message(ch_msg, 'error')
-   end if
+   ch_msg = ' >>> read_nc: Variable ''bmb_fl_tot'' ' &
+          //               end_of_line &
+          //'              not available in read nc file!'
+   call write_message(ch_msg, 'error')
 end if
 
 istat = nf90_inq_varid(ncid, 'calv_tot', ncv)
@@ -1083,6 +1279,26 @@ if (istat == nf90_noerr) then
    call check( nf90_get_var(ncid, ncv, calv_tot_erg, start=nc1cor) )
 else
    ch_msg = ' >>> read_nc: Variable ''calv_tot'' ' &
+          //               end_of_line &
+          //'              not available in read nc file!'
+   call write_message(ch_msg, 'error')
+end if
+
+istat = nf90_inq_varid(ncid, 'front_melt_tot', ncv)
+if (istat == nf90_noerr) then
+   call check( nf90_get_var(ncid, ncv, front_melt_tot_erg, start=nc1cor) )
+else
+   ch_msg = ' >>> read_nc: Variable ''front_melt_tot'' ' &
+          //               end_of_line &
+          //'              not available in read nc file!'
+   call write_message(ch_msg, 'error')
+end if
+
+istat = nf90_inq_varid(ncid, 'q_gl_tot', ncv)
+if (istat == nf90_noerr) then
+   call check( nf90_get_var(ncid, ncv, q_gl_tot_erg, start=nc1cor) )
+else
+   ch_msg = ' >>> read_nc: Variable ''q_gl_tot'' ' &
           //               end_of_line &
           //'              not available in read nc file!'
    call write_message(ch_msg, 'error')
@@ -1159,31 +1375,48 @@ end if
 #endif
 
 #if (TIME_UNIT==1)
-   time_r         = (year_r-real(YEAR_REF,dp))     * year2day
+
+#if (CALENDAR==1 || CALENDAR==2)
+   time_r         = (year_r-real(YEAR_BASE,dp))     * year2day
                                  ! year CE -> days since reference datum
-   time_bnds_r(1) = (year_aux_1-real(YEAR_REF,dp)) * year2day
+   time_bnds_r(1) = (year_aux_1-real(YEAR_BASE,dp)) * year2day
                                  ! year CE -> days since reference datum
-   time_bnds_r(2) = (year_aux_2-real(YEAR_REF,dp)) * year2day
+   time_bnds_r(2) = (year_aux_2-real(YEAR_BASE,dp)) * year2day
                                  ! year CE -> days since reference datum
+#elif (CALENDAR==3)
+
+   time_r         = days_since_base_year(year_r)
+                                 ! year CE -> days since reference datum
+   time_bnds_r(1) = days_since_base_year(year_aux_1)
+                                 ! year CE -> days since reference datum
+   time_bnds_r(2) = days_since_base_year(year_aux_2)
+                                 ! year CE -> days since reference datum
+#endif
+
 #elif (TIME_UNIT==2)
+
    time_r         = time_erg     ! a
    time_bnds_r(1) = time_aux_1   ! a
    time_bnds_r(2) = time_aux_2   ! a
+
 #endif
 
 if (n_variable_dim == 1) then
 
-lim_r             = no_value_large_dp
-limnsw_r          = no_value_large_dp
-iareagr_r         = no_value_large_dp
-iareafl_r         = no_value_large_dp
-dlimdt_r          = no_value_large_dp
-tendacabf_r       = no_value_large_dp
-tendlibmassbf_r   = no_value_large_dp
-tendlibmassbffl_r = no_value_large_dp
-tendlicalvf_r     = no_value_large_dp
-tendlifmassbf_r   = no_value_large_dp
-tendligroundf_r   = no_value_large_dp
+lim_r             = real(NF90_FILL_FLOAT,dp)
+limgr_r           = real(NF90_FILL_FLOAT,dp)
+limfl_r           = real(NF90_FILL_FLOAT,dp)
+limnsw_r          = real(NF90_FILL_FLOAT,dp)
+iareagr_r         = real(NF90_FILL_FLOAT,dp)
+iareafl_r         = real(NF90_FILL_FLOAT,dp)
+dlimdt_r          = real(NF90_FILL_FLOAT,dp)
+tendacabf_r       = real(NF90_FILL_FLOAT,dp)
+tendlibmassbf_r   = real(NF90_FILL_FLOAT,dp)
+tendlibmassbfgr_r = real(NF90_FILL_FLOAT,dp)
+tendlibmassbffl_r = real(NF90_FILL_FLOAT,dp)
+tendlicalvf_r     = real(NF90_FILL_FLOAT,dp)
+tendlifmassbf_r   = real(NF90_FILL_FLOAT,dp)
+tendligroundf_r   = real(NF90_FILL_FLOAT,dp)
 
 do i=0, IMAX
    x_r(i) = xi_erg(i)   ! m
@@ -1193,21 +1426,22 @@ do j=0, JMAX
    y_r(j) = eta_erg(j)  ! m
 end do
 
-sftgif_r = 0.0_dp
-sftgrf_r = 0.0_dp
-sftflf_r = 0.0_dp
-
 do i=0, IMAX
 do j=0, JMAX
 
-   lon_r(i,j)   = lon_erg(i,j)   ! deg E
-   lat_r(i,j)   = lat_erg(i,j)   ! deg N
+   lon_r(i,j) = lon_erg(i,j)   ! deg E
+   lat_r(i,j) = lat_erg(i,j)   ! deg N
+
+   sftgif_r(i,j) = sftgif_erg(i,j)
+   sftgrf_r(i,j) = sftgrf_erg(i,j)
+   sftflf_r(i,j) = sftflf_erg(i,j)
+
    lithk_r(i,j) = H_erg(i,j)     ! m
    orog_r(i,j)  = zs_erg(i,j)    ! m
    base_r(i,j)  = zb_erg(i,j)    ! m
    topg_r(i,j)  = zl_erg(i,j)    ! m
 
-   acabf_r(i,j) = as_perp_apl_erg(i,j) * rho/year_to_year_or_sec
+   acabf_r(i,j) = as_perp_apl_erg(i,j) * (rho/year_to_year_or_sec)
                                        ! m/a -> kg/(m2*a) | kg/(m2*s)
 
    libmassbf_r(i,j) = Q_b_apl_erg(i,j) * (-rho/year_to_year_or_sec)
@@ -1215,147 +1449,192 @@ do j=0, JMAX
                                        ! sign changed to negative for loss
 
    if (mask_erg(i,j)==0) then
-      libmassbfgr_r(i,j) = Q_b_apl_erg(i,j) * (-rho/year_to_year_or_sec)
-                                            ! m/a -> kg/(m2*a) | kg/(m2*s),
-                                            ! sign changed to negative for loss
+      libmassbfgr_r(i,j) = libmassbf_r(i,j)
    else
-      libmassbfgr_r(i,j) = no_value_large_dp
+      libmassbfgr_r(i,j) = real(NF90_FILL_FLOAT,dp)
    end if
 
    if (mask_erg(i,j)==3) then
-      libmassbffl_r(i,j) = Q_b_apl_erg(i,j) * (-rho/year_to_year_or_sec)
-                                            ! m/a -> kg/(m2*a) | kg/(m2*s),
-                                            ! sign changed to negative for loss
+      libmassbffl_r(i,j) = libmassbf_r(i,j)
    else
-      libmassbffl_r(i,j) = no_value_large_dp
+      libmassbffl_r(i,j) = real(NF90_FILL_FLOAT,dp)
    end if
 
    hfgeoubed_r(i,j)  = q_geo_erg(i,j)   ! W/m2
 
-   dlithkdt_r(i,j)   = dH_dtau_erg(i,j) / year_to_year_or_sec   ! m/a | m/s
-   xvelsurf_r(i,j)   = vx_s_g_erg(i,j)  / year_to_year_or_sec   ! m/a | m/s
-   yvelsurf_r(i,j)   = vy_s_g_erg(i,j)  / year_to_year_or_sec   ! m/a | m/s
-   zvelsurf_r(i,j)   = vz_s_erg(i,j)    / year_to_year_or_sec   ! m/a | m/s
-   horvelsurf_r(i,j) = vh_s_erg(i,j)    / year_to_year_or_sec   ! m/a | m/s
-   xvelbase_r(i,j)   = vx_b_g_erg(i,j)  / year_to_year_or_sec   ! m/a | m/s
-   yvelbase_r(i,j)   = vy_b_g_erg(i,j)  / year_to_year_or_sec   ! m/a | m/s
-   zvelbase_r(i,j)   = vz_b_erg(i,j)    / year_to_year_or_sec   ! m/a | m/s
-   horvelbase_r(i,j) = vh_b_erg(i,j)    / year_to_year_or_sec   ! m/a | m/s
-   xvelmean_r(i,j)   = vx_m_g_erg(i,j)  / year_to_year_or_sec   ! m/a | m/s
-   yvelmean_r(i,j)   = vy_m_g_erg(i,j)  / year_to_year_or_sec   ! m/a | m/s
-   horvelmean_r(i,j) = vh_m_erg(i,j)    / year_to_year_or_sec   ! m/a | m/s
+   dlithkdt_r(i,j) = dH_dtau_erg(i,j) / year_to_year_or_sec   ! m/a | m/s
+   xvelsurf_r(i,j) = vx_s_g_erg(i,j)  / year_to_year_or_sec   ! m/a | m/s
+   yvelsurf_r(i,j) = vy_s_g_erg(i,j)  / year_to_year_or_sec   ! m/a | m/s
+   zvelsurf_r(i,j) = vz_s_erg(i,j)    / year_to_year_or_sec   ! m/a | m/s
+   hvelsurf_r(i,j) = vh_s_erg(i,j)    / year_to_year_or_sec   ! m/a | m/s
+   xvelbase_r(i,j) = vx_b_g_erg(i,j)  / year_to_year_or_sec   ! m/a | m/s
+   yvelbase_r(i,j) = vy_b_g_erg(i,j)  / year_to_year_or_sec   ! m/a | m/s
+   zvelbase_r(i,j) = vz_b_erg(i,j)    / year_to_year_or_sec   ! m/a | m/s
+   hvelbase_r(i,j) = vh_b_erg(i,j)    / year_to_year_or_sec   ! m/a | m/s
+   xvelmean_r(i,j) = vx_m_g_erg(i,j)  / year_to_year_or_sec   ! m/a | m/s
+   yvelmean_r(i,j) = vy_m_g_erg(i,j)  / year_to_year_or_sec   ! m/a | m/s
+   hvelmean_r(i,j) = vh_m_erg(i,j)    / year_to_year_or_sec   ! m/a | m/s
 
-   litemptop_r(i,j)  = temp_s_erg(i,j) + T0   ! C -> K
-   litempbot_r(i,j)  = temp_b_erg(i,j) + T0   ! C -> K
+   litemptop_r(i,j) = temp_s_erg(i,j)    + T0   ! C -> K
+   litempavg_r(i,j) = temp_mean_erg(i,j) + T0   ! C -> K
+   litempbot_r(i,j) = temp_b_erg(i,j)    + T0   ! C -> K
+
+   litempgrad_r(i,j) = dtemp_dz_b_erg(i,j)
 
    if (mask_erg(i,j)==0) then
-      litempbotgr_r(i,j) = temp_b_erg(i,j) + T0   ! C -> K
+      litempbotgr_r(i,j)  = litempbot_r(i,j)
+      litempgradgr_r(i,j) = litempgrad_r(i,j)
    else
-      litempbotgr_r(i,j) = no_value_large_dp
+      litempbotgr_r(i,j)  = real(NF90_FILL_FLOAT,dp)
+      litempgradgr_r(i,j) = real(NF90_FILL_FLOAT,dp)
    end if
 
    if (mask_erg(i,j)==3) then
-      litempbotfl_r(i,j) = temp_b_erg(i,j) + T0   ! C -> K
+      litempbotfl_r(i,j)  = litempbot_r(i,j)
+      litempgradfl_r(i,j) = litempgrad_r(i,j)
    else
-      litempbotfl_r(i,j) = no_value_large_dp
+      litempbotfl_r(i,j)  = real(NF90_FILL_FLOAT,dp)
+      litempgradfl_r(i,j) = real(NF90_FILL_FLOAT,dp)
    end if
 
    strbasemag_r(i,j) = tau_b_erg(i,j)   ! Pa
 
-   if (abs(calving_apl_erg(i,j)) < 0.999_dp*no_value_large_dp) then
-      licalvf_r(i,j)   = calving_apl_erg(i,j) * (-rho/year_to_year_or_sec)
-                                          ! m/a -> kg/(m2*a) | kg/(m2*s),
-                                          ! sign changed to negative for loss
-      lifmassbf_r(i,j) = calving_apl_erg(i,j) * (-rho/year_to_year_or_sec)
-                                          ! m/a -> kg/(m2*a) | kg/(m2*s),
-                                          ! sign changed to negative for loss
+   if (abs(calving_apl_erg(i,j)) < 0.999_dp*real(NF90_FILL_FLOAT,dp)) &
+   then
+      licalvf_r(i,j) = calving_apl_erg(i,j) &
+                          * (-rho/year_to_year_or_sec)
+                               ! m/a -> kg/(m2*a) | kg/(m2*s),
+                               ! sign changed to negative for loss
    else
-      licalvf_r(i,j)   = no_value_large_dp
-      lifmassbf_r(i,j) = no_value_large_dp
+      licalvf_r(i,j) = real(NF90_FILL_FLOAT,dp)
    end if
 
-   ligroundf_r(i,j)  = no_value_large_dp
-                       !%% q_gl_g_erg(i,j) * rho/year_to_year_or_sec
+   if (abs(frontal_melting_apl_erg(i,j)) < 0.999_dp*real(NF90_FILL_FLOAT,dp)) &
+   then
+      lifmassbf_r(i,j) = frontal_melting_apl_erg(i,j) &
+                            * (-rho/year_to_year_or_sec)
+                                 ! m/a -> kg/(m2*a) | kg/(m2*s),
+                                 ! sign changed to negative for loss
+   else
+      lifmassbf_r(i,j) = real(NF90_FILL_FLOAT,dp)
+   end if
+
+   ligroundf_r(i,j)  = q_gl_g_erg(i,j) * (rho/year_to_year_or_sec)
                                                 ! m/a -> kg/(m2*a) | kg/(m2*s)
 
-   if ((mask_erg(i,j)==0).or.(mask_erg(i,j)==3)) &
-      sftgif_r(i,j)  = 1.0_dp   ! grounded or floating ice
-
-   if (mask_erg(i,j)==0) &
-      sftgrf_r(i,j)  = 1.0_dp   ! grounded ice
-
-   if (mask_erg(i,j)==3) &
-      sftflf_r(i,j)  = 1.0_dp   ! floating ice
-
 end do
 end do
+
+if (sftgif_r(0,0) < -eps) then   ! 'sftgif' undefined
+
+   sftgif_r = 0.0_dp
+
+   do i=0, IMAX
+   do j=0, JMAX
+      if ( (mask_erg(i,j)==0).or.(mask_erg(i,j)==3) ) sftgif_r(i,j) = 1.0_dp
+   end do
+   end do
+
+end if
+
+if (sftgrf_r(0,0) < -eps) then   ! 'sftgrf' undefined
+
+   sftgrf_r = 0.0_dp
+
+   do i=0, IMAX
+   do j=0, JMAX
+      if (mask_erg(i,j)==0) sftgrf_r(i,j) = 1.0_dp
+   end do
+   end do
+
+end if
+
+if (sftflf_r(0,0) < -eps) then   ! 'sftflf' undefined
+
+   sftflf_r = 0.0_dp
+
+   do i=0, IMAX
+   do j=0, JMAX
+      if (mask_erg(i,j)==3) sftflf_r(i,j) = 1.0_dp
+   end do
+   end do
+
+end if
 
 else if (n_variable_dim == 2) then
 
 lim_r             = V_tot_erg * rho   ! m3 -> kg
+limgr_r           = V_grounded_erg * rho   ! m3 -> kg
+limfl_r           = V_floating_erg * rho   ! m3 -> kg
 limnsw_r          = V_af_erg  * rho   ! m3 -> kg
 iareagr_r         = A_grounded_erg    ! m2
 iareafl_r         = A_floating_erg    ! m2
-dlimdt_r          = dV_dt_erg * rho/year_to_year_or_sec
+dlimdt_r          = dV_dt_erg * (rho/year_to_year_or_sec)
                                 ! m3/a -> kg/a | kg/s
-tendacabf_r       = Q_s_erg * rho/year_to_year_or_sec
+tendacabf_r       = Q_s_erg * (rho/year_to_year_or_sec)
                                 ! m3/a -> kg/a | kg/s
-tendlibmassbf_r   = bmb_tot_erg * rho/year_to_year_or_sec
+tendlibmassbf_r   = bmb_tot_erg * (rho/year_to_year_or_sec)
                                 ! m3/a -> kg/a | kg/s
-tendlibmassbffl_r = bmb_fl_tot_erg * rho/year_to_year_or_sec
+tendlibmassbfgr_r = bmb_gr_tot_erg * (rho/year_to_year_or_sec)
+                                ! m3/a -> kg/a | kg/s
+tendlibmassbffl_r = bmb_fl_tot_erg * (rho/year_to_year_or_sec)
                                 ! m3/a -> kg/a | kg/s
 tendlicalvf_r     = calv_tot_erg * (-rho/year_to_year_or_sec)
                                 ! m3/a -> kg/a | kg/s,
                                 ! sign changed to negative for loss
-tendlifmassbf_r   = calv_tot_erg * (-rho/year_to_year_or_sec)
+tendlifmassbf_r   = front_melt_tot_erg * (-rho/year_to_year_or_sec)
                                 ! m3/a -> kg/a | kg/s,
                                 ! sign changed to negative for loss
-tendligroundf_r   = no_value_large_dp
-                                ! kg/a | kg/s
+tendligroundf_r   = q_gl_tot_erg * (rho/year_to_year_or_sec)
+                                ! m3/a -> kg/a | kg/s
 
-x_r           = no_value_large_dp
-y_r           = no_value_large_dp
-lon_r         = no_value_large_dp
-lat_r         = no_value_large_dp
-lithk_r       = no_value_large_dp
-orog_r        = no_value_large_dp
-base_r        = no_value_large_dp
-topg_r        = no_value_large_dp
-acabf_r       = no_value_large_dp
-libmassbf_r   = no_value_large_dp
-libmassbfgr_r = no_value_large_dp
-libmassbffl_r = no_value_large_dp
-hfgeoubed_r   = no_value_large_dp
-dlithkdt_r    = no_value_large_dp
-xvelsurf_r    = no_value_large_dp
-yvelsurf_r    = no_value_large_dp
-zvelsurf_r    = no_value_large_dp
-horvelsurf_r  = no_value_large_dp
-xvelbase_r    = no_value_large_dp
-yvelbase_r    = no_value_large_dp
-zvelbase_r    = no_value_large_dp
-horvelbase_r  = no_value_large_dp
-xvelmean_r    = no_value_large_dp
-yvelmean_r    = no_value_large_dp
-horvelmean_r  = no_value_large_dp
-litemptop_r   = no_value_large_dp
-litempbot_r   = no_value_large_dp
-litempbotgr_r = no_value_large_dp
-litempbotfl_r = no_value_large_dp
-strbasemag_r  = no_value_large_dp
-licalvf_r     = no_value_large_dp
-lifmassbf_r   = no_value_large_dp
-ligroundf_r   = no_value_large_dp
-sftgif_r      = no_value_large_dp
-sftgrf_r      = no_value_large_dp
-sftflf_r      = no_value_large_dp
+x_r            = real(NF90_FILL_FLOAT,dp)
+y_r            = real(NF90_FILL_FLOAT,dp)
+lon_r          = real(NF90_FILL_FLOAT,dp)
+lat_r          = real(NF90_FILL_FLOAT,dp)
+lithk_r        = real(NF90_FILL_FLOAT,dp)
+orog_r         = real(NF90_FILL_FLOAT,dp)
+base_r         = real(NF90_FILL_FLOAT,dp)
+topg_r         = real(NF90_FILL_FLOAT,dp)
+acabf_r        = real(NF90_FILL_FLOAT,dp)
+libmassbf_r    = real(NF90_FILL_FLOAT,dp)
+libmassbfgr_r  = real(NF90_FILL_FLOAT,dp)
+libmassbffl_r  = real(NF90_FILL_FLOAT,dp)
+hfgeoubed_r    = real(NF90_FILL_FLOAT,dp)
+dlithkdt_r     = real(NF90_FILL_FLOAT,dp)
+xvelsurf_r     = real(NF90_FILL_FLOAT,dp)
+yvelsurf_r     = real(NF90_FILL_FLOAT,dp)
+zvelsurf_r     = real(NF90_FILL_FLOAT,dp)
+hvelsurf_r     = real(NF90_FILL_FLOAT,dp)
+xvelbase_r     = real(NF90_FILL_FLOAT,dp)
+yvelbase_r     = real(NF90_FILL_FLOAT,dp)
+zvelbase_r     = real(NF90_FILL_FLOAT,dp)
+hvelbase_r     = real(NF90_FILL_FLOAT,dp)
+xvelmean_r     = real(NF90_FILL_FLOAT,dp)
+yvelmean_r     = real(NF90_FILL_FLOAT,dp)
+hvelmean_r     = real(NF90_FILL_FLOAT,dp)
+litemptop_r    = real(NF90_FILL_FLOAT,dp)
+litempavg_r    = real(NF90_FILL_FLOAT,dp)
+litempbot_r    = real(NF90_FILL_FLOAT,dp)
+litempbotgr_r  = real(NF90_FILL_FLOAT,dp)
+litempbotfl_r  = real(NF90_FILL_FLOAT,dp)
+litempgrad_r   = real(NF90_FILL_FLOAT,dp)
+litempgradgr_r = real(NF90_FILL_FLOAT,dp)
+litempgradfl_r = real(NF90_FILL_FLOAT,dp)
+strbasemag_r   = real(NF90_FILL_FLOAT,dp)
+licalvf_r      = real(NF90_FILL_FLOAT,dp)
+lifmassbf_r    = real(NF90_FILL_FLOAT,dp)
+ligroundf_r    = real(NF90_FILL_FLOAT,dp)
+sftgif_r       = real(NF90_FILL_FLOAT,dp)
+sftgrf_r       = real(NF90_FILL_FLOAT,dp)
+sftflf_r       = real(NF90_FILL_FLOAT,dp)
 
 end if
 
 end subroutine read_nc
 
 !-------------------------------------------------------------------------------
-!> Initialization of ISMIP6 NetCDF file.
+!> Initialization of ISMIP7 NetCDF file.
 !-------------------------------------------------------------------------------
 subroutine init_ismip_netcdf(run_name, n_variable_dim, n_variable_type, &
                    mapping_grid_mapping_name_val, &
@@ -1414,7 +1693,7 @@ integer(i4b) :: nc1cnt(1), nc2cnt(2), nc3cnt(3)
 !     nc2cnt(2): Count of a 2-d array
 !     nc3cnt(3): Count of a 3-d array
 character(len= 16) :: ch_date, ch_time, ch_zone
-character(len= 16) :: ch_year_ref
+character(len= 16) :: ch_year_base
 character(len=256) :: filename, filename_with_path, buffer
 character(len=256) :: ch_msg
 character, parameter :: end_of_line = char(10)
@@ -1444,13 +1723,13 @@ call write_message(ch_msg, 'error')
 !-------- Open NetCDF file --------
 
 if ((n_variable_dim == 1).and.(n_variable_type == 1)) then
-   filename = trim(run_name)//'_ismip6_'//ch_time_unit//'_st_2d.nc'
+   filename = trim(run_name)//'_ismip_'//ch_time_unit//'_st_2d.nc'
 else if ((n_variable_dim == 1).and.(n_variable_type == 2)) then
-   filename = trim(run_name)//'_ismip6_'//ch_time_unit//'_fl_2d.nc'
+   filename = trim(run_name)//'_ismip_'//ch_time_unit//'_fl_2d.nc'
 else if ((n_variable_dim == 2).and.(n_variable_type == 1)) then
-   filename = trim(run_name)//'_ismip6_'//ch_time_unit//'_st_scalar.nc'
+   filename = trim(run_name)//'_ismip_'//ch_time_unit//'_st_scalar.nc'
 else if ((n_variable_dim == 2).and.(n_variable_type == 2)) then
-   filename = trim(run_name)//'_ismip6_'//ch_time_unit//'_fl_scalar.nc'
+   filename = trim(run_name)//'_ismip_'//ch_time_unit//'_fl_scalar.nc'
 end if
 
 write(6,'(a)') ' Now creating new NetCDF file '//trim(filename)//' ...'
@@ -1462,32 +1741,47 @@ ios = nf90_create(trim(filename_with_path), cmode, ncid)
 if (ios /= nf90_noerr) then
    ch_msg = ' >>> init_ismip_netcdf:' &
           //         end_of_line &
-          //'        Error when opening the new ISMIP6 NetCDF output file!'
+          //'        Error when opening the new ISMIP7 NetCDF output file!'
    call write_message(ch_msg, 'error')
 end if
 
 !-------- Global attributes --------
 
-buffer = 'ISMIP6 output of simulation '//trim(run_name)
+buffer = 'ISMIP7 output of simulation '//trim(run_name)
 call check( nf90_put_att(ncid, NF90_GLOBAL, 'title', trim(buffer)) )
 
-call set_ch_institution(buffer)
-call check( nf90_put_att(ncid, NF90_GLOBAL, 'institution', trim(buffer)) )
+buffer = 'ILTS'
+call check( nf90_put_att(ncid, NF90_GLOBAL, 'group', trim(buffer)) )
 
-buffer = 'SICOPOLIS'
-call check( nf90_put_att(ncid, NF90_GLOBAL, 'source', trim(buffer)) )
+buffer = 'SICOPOLIS v26'
+call check( nf90_put_att(ncid, NF90_GLOBAL, 'model', trim(buffer)) )
+
+buffer = 'Ralf Greve'
+call check( nf90_put_att(ncid, NF90_GLOBAL, 'contact_name', trim(buffer)) )
+
+buffer = 'greve@lowtem.hokudai.ac.jp'
+call check( nf90_put_att(ncid, NF90_GLOBAL, 'contact_email', trim(buffer)) )
+
+if (run_name(1:3) == 'ant') then
+   buffer = 'epsg:3031'
+   call check( nf90_put_att(ncid, NF90_GLOBAL, 'crs', trim(buffer)) )
+else if (run_name(1:3) == 'grl') then
+   buffer = 'epsg:3413'
+   call check( nf90_put_att(ncid, NF90_GLOBAL, 'crs', trim(buffer)) )
+else
+   ch_msg = ' >>> init_ismip_netcdf:' &
+          //         end_of_line &
+          //'        Domain (AIS vs. GrIS) could not be detected' &
+          //         end_of_line &
+          //'        from the name of the simulation!'
+   call write_message(ch_msg, 'error')
+end if
 
 call date_and_time(ch_date, ch_time, ch_zone)
 buffer = ch_date(1:4)//'-'//ch_date(5:6)//'-'//ch_date(7:8)//' '// &
          ch_time(1:2)//':'//ch_time(3:4)//':'//ch_time(5:6)//' '// &
          ch_zone(1:3)//':'//ch_zone(4:5)//' - Data produced'
 call check( nf90_put_att(ncid, NF90_GLOBAL, 'history', trim(buffer)) )
-
-call set_ch_website(buffer)
-call check( nf90_put_att(ncid, NF90_GLOBAL, 'references', trim(buffer)) )
-
-buffer = 'NetCDF Climate and Forecast (CF) Metadata Conventions'
-call check( nf90_put_att(ncid, NF90_GLOBAL, 'Conventions', trim(buffer)) )
 
 !-------- Definition of the dimensions --------
 
@@ -1518,15 +1812,15 @@ if (trim(mapping_ellipsoid_val) /= 'xxx' ) &
    call check( nf90_put_att(ncid, ncv, 'ellipsoid', &
                                         trim(mapping_ellipsoid_val)) )
 
-if (mapping_semi_major_axis_val > (no_value_neg_dp+eps_dp) ) &
+if (mapping_semi_major_axis_val > (r_no_value_neg_dp+eps) ) &
    call check( nf90_put_att(ncid, ncv, 'semi_major_axis', &
                                         mapping_semi_major_axis_val) )
 
-if (mapping_inv_flattening_val > (no_value_neg_dp+eps_dp) ) &
+if (mapping_inv_flattening_val > (r_no_value_neg_dp+eps) ) &
    call check( nf90_put_att(ncid, ncv, 'inverse_flattening', &
                                         mapping_inv_flattening_val) )
 
-if (mapping_radius_of_sphere_val > (no_value_neg_dp+eps_dp) ) &
+if (mapping_radius_of_sphere_val > (r_no_value_neg_dp+eps) ) &
    call check( nf90_put_att(ncid, ncv, 'radius_of_sphere', &
                                         mapping_radius_of_sphere_val) )
 
@@ -1554,7 +1848,7 @@ call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
 
 !  ------ Time
 
-write(ch_year_ref, '(i0)') YEAR_REF
+write(ch_year_base, '(i0)') YEAR_BASE
 
 call check( nf90_inq_dimid(ncid, 'time', nc1d) )
 
@@ -1568,7 +1862,7 @@ call check( nf90_def_var(ncid, 'time', NF90_FLOAT, nc1d, ncv) )
 if (n_variable_type == 2) &
    call check( nf90_put_att(ncid, ncv, 'bounds', 'time_bnds') )
 #if (TIME_UNIT==1)
-buffer = 'days since '//trim(adjustl(ch_year_ref))//'-1-1'
+buffer = 'days since '//trim(adjustl(ch_year_base))//'-01-01'
 #elif (TIME_UNIT==2)
 buffer = 'a'
 #endif
@@ -1578,10 +1872,19 @@ call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
 buffer = 'time'
 call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
 #if (TIME_UNIT==1)
+#if (CALENDAR==1)
 buffer = '360_day'
+#elif (CALENDAR==2)
+buffer = '365_day'
+#elif (CALENDAR==3)
+buffer = 'standard'
+#endif
 call check( nf90_put_att(ncid, ncv, 'calendar', trim(buffer)) )
 #endif
 call check( nf90_put_att(ncid, ncv, 'axis', 'T') )
+
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
 
 !  ------ Time_bnds
 
@@ -1596,6 +1899,9 @@ if (n_variable_type == 2) then
 #else
    call check( nf90_def_var(ncid, 'time_bnds', NF90_FLOAT, nc2d, ncv) )
 #endif
+
+   call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+   call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
 
 end if
 
@@ -1617,6 +1923,9 @@ call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
 buffer = 'Year'
 call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
 
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
+
 !  ------ Projection coordinates
 
 if (n_variable_dim == 1) then
@@ -1635,6 +1944,9 @@ buffer = 'x-coordinate of the grid point i'
 call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
 call check( nf90_put_att(ncid, ncv, 'axis', 'X') )
 
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
+
 !    ---- y
 
 call check( nf90_inq_dimid(ncid, 'y', nc1d) )
@@ -1648,6 +1960,9 @@ call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
 buffer = 'y-coordinate of the grid point j'
 call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
 call check( nf90_put_att(ncid, ncv, 'axis', 'Y') )
+
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
 
 !    ---- lon
 
@@ -1668,6 +1983,9 @@ call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
 buffer = 'Geographical longitude'
 call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
 
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
+
 !    ---- lat
 
 call check( nf90_inq_dimid(ncid, 'x', nc2d(1)) )
@@ -1686,6 +2004,9 @@ buffer = 'latitude'
 call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
 buffer = 'Geographical latitude'
 call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
+
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
 
 end if
 
@@ -1715,6 +2036,51 @@ call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
 buffer = 'Total ice mass'
 call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
 
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
+
+!      -- limgr
+
+call check( nf90_inq_dimid(ncid, 'time', nc1d) )
+
+#if (NETCDF4_ENABLED==1)
+call check( nf90_def_var(ncid, 'limgr', NF90_FLOAT, nc1d, ncv, &
+            deflate_level=n_deflate_level, shuffle=flag_shuffle) )
+#else
+call check( nf90_def_var(ncid, 'limgr', NF90_FLOAT, nc1d, ncv) )
+#endif
+
+buffer = 'kg'
+call check( nf90_put_att(ncid, ncv, 'units', trim(buffer)) )
+buffer = 'land_ice_mass_grounded'
+call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
+buffer = 'Grounded ice mass'
+call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
+
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
+
+!      -- limfl
+
+call check( nf90_inq_dimid(ncid, 'time', nc1d) )
+
+#if (NETCDF4_ENABLED==1)
+call check( nf90_def_var(ncid, 'limfl', NF90_FLOAT, nc1d, ncv, &
+            deflate_level=n_deflate_level, shuffle=flag_shuffle) )
+#else
+call check( nf90_def_var(ncid, 'limfl', NF90_FLOAT, nc1d, ncv) )
+#endif
+
+buffer = 'kg'
+call check( nf90_put_att(ncid, ncv, 'units', trim(buffer)) )
+buffer = 'land_ice_mass_floating'
+call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
+buffer = 'Floating ice mass'
+call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
+
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
+
 !      -- limnsw
 
 call check( nf90_inq_dimid(ncid, 'time', nc1d) )
@@ -1732,6 +2098,9 @@ buffer = 'land_ice_mass_not_displacing_sea_water'
 call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
 buffer = 'Mass above floatation'
 call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
+
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
 
 !      -- iareagr
 
@@ -1751,6 +2120,9 @@ call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
 buffer = 'Grounded ice area'
 call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
 
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
+
 !      -- iareafl
 
 call check( nf90_inq_dimid(ncid, 'time', nc1d) )
@@ -1768,6 +2140,9 @@ buffer = 'floating_ice_shelf_area'
 call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
 buffer = 'Floating ice area'
 call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
+
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
 
 !    ---- Flux variables
 
@@ -1791,6 +2166,9 @@ call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
 buffer = 'Total ice mass change'
 call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
 
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
+
 !      -- tendacabf
 
 call check( nf90_inq_dimid(ncid, 'time', nc1d) )
@@ -1808,6 +2186,9 @@ buffer = 'tendency_of_land_ice_mass_due_to_surface_mass_balance'
 call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
 buffer = 'Total SMB flux'
 call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
+
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
 
 !      -- tendlibmassbf
 
@@ -1827,6 +2208,30 @@ call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
 buffer = 'Total BMB flux'
 call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
 
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
+
+!      -- tendlibmassbfgr
+
+call check( nf90_inq_dimid(ncid, 'time', nc1d) )
+
+#if (NETCDF4_ENABLED==1)
+call check( nf90_def_var(ncid, 'tendlibmassbfgr', NF90_FLOAT, nc1d, ncv, &
+            deflate_level=n_deflate_level, shuffle=flag_shuffle) )
+#else
+call check( nf90_def_var(ncid, 'tendlibmassbfgr', NF90_FLOAT, nc1d, ncv) )
+#endif
+
+buffer = 'kg '//ch_time_unit//'-1'
+call check( nf90_put_att(ncid, ncv, 'units', trim(buffer)) )
+buffer = 'tendency_of_grounded_ice_sheet_mass_due_to_basal_mass_balance'
+call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
+buffer = 'Total BMB flux for grounded ice'
+call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
+
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
+
 !      -- tendlibmassbffl
 
 call check( nf90_inq_dimid(ncid, 'time', nc1d) )
@@ -1844,6 +2249,9 @@ buffer = 'tendency_of_floating_ice_shelf_mass_due_to_basal_mass_balance'
 call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
 buffer = 'Total BMB flux for floating ice'
 call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
+
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
 
 !      -- tendlicalvf
 
@@ -1863,6 +2271,9 @@ call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
 buffer = 'Total calving flux'
 call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
 
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
+
 !      -- tendlifmassbf
 
 call check( nf90_inq_dimid(ncid, 'time', nc1d) )
@@ -1876,28 +2287,34 @@ call check( nf90_def_var(ncid, 'tendlifmassbf', NF90_FLOAT, nc1d, ncv) )
 
 buffer = 'kg '//ch_time_unit//'-1'
 call check( nf90_put_att(ncid, ncv, 'units', trim(buffer)) )
-buffer = 'tendency_of_land_ice_mass_due_to_calving_and_ice_front_melting'
+buffer = 'tendency_of_land_ice_mass_due_to_ice_front_melting'
 call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
-buffer = 'Total calving and ice front melting flux'
+buffer = 'Total frontal melting'
 call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
 
-!%% !      -- tendligroundf
-!%%
-!%% call check( nf90_inq_dimid(ncid, 'time', nc1d) )
-!%%
-!%% #if (NETCDF4_ENABLED==1)
-!%% call check( nf90_def_var(ncid, 'tendligroundf', NF90_FLOAT, nc1d, ncv, &
-!%%             deflate_level=n_deflate_level, shuffle=flag_shuffle) )
-!%% #else
-!%% call check( nf90_def_var(ncid, 'tendligroundf', NF90_FLOAT, nc1d, ncv) )
-!%% #endif
-!%%
-!%% buffer = 'kg '//ch_time_unit//'-1'
-!%% call check( nf90_put_att(ncid, ncv, 'units', trim(buffer)) )
-!%% buffer = 'tendency_of_land_ice_mass_due_to_flux_at_grounding_line'
-!%% call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
-!%% buffer = 'Total grounding line flux'
-!%% call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
+
+!      -- tendligroundf
+
+call check( nf90_inq_dimid(ncid, 'time', nc1d) )
+
+#if (NETCDF4_ENABLED==1)
+call check( nf90_def_var(ncid, 'tendligroundf', NF90_FLOAT, nc1d, ncv, &
+            deflate_level=n_deflate_level, shuffle=flag_shuffle) )
+#else
+call check( nf90_def_var(ncid, 'tendligroundf', NF90_FLOAT, nc1d, ncv) )
+#endif
+
+buffer = 'kg '//ch_time_unit//'-1'
+call check( nf90_put_att(ncid, ncv, 'units', trim(buffer)) )
+buffer = 'tendency_of_grounded_ice_mass_due_to_flux_at_grounding_line'
+call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
+buffer = 'Total grounding line flux'
+call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
+
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
 
 end if
 
@@ -1930,11 +2347,10 @@ buffer = 'land_ice_thickness'
 call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
 buffer = 'Ice thickness'
 call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
-call check( nf90_put_att(ncid, ncv, '_FillValue', &
-                                    real(no_value_large_dp,sp)) )
-call check( nf90_put_att(ncid, ncv, 'missing_value', &
-                                    real(no_value_large_dp,sp)) )
 call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping') )
+
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
 
 !      -- orog
 
@@ -1955,11 +2371,10 @@ buffer = 'surface_altitude'
 call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
 buffer = 'Surface elevation'
 call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
-call check( nf90_put_att(ncid, ncv, '_FillValue', &
-                                    real(no_value_large_dp,sp)) )
-call check( nf90_put_att(ncid, ncv, 'missing_value', &
-                                    real(no_value_large_dp,sp)) )
 call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping') )
+
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
 
 !      -- base
 
@@ -1980,11 +2395,10 @@ buffer = 'base_altitude'
 call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
 buffer = 'Ice base elevation'
 call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
-call check( nf90_put_att(ncid, ncv, '_FillValue', &
-                                    real(no_value_large_dp,sp)) )
-call check( nf90_put_att(ncid, ncv, 'missing_value', &
-                                    real(no_value_large_dp,sp)) )
 call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping') )
+
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
 
 !      -- topg
 
@@ -2005,11 +2419,10 @@ buffer = 'bedrock_altitude'
 call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
 buffer = 'Bedrock elevation'
 call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
-call check( nf90_put_att(ncid, ncv, '_FillValue', &
-                                    real(no_value_large_dp,sp)) )
-call check( nf90_put_att(ncid, ncv, 'missing_value', &
-                                    real(no_value_large_dp,sp)) )
 call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping') )
+
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
 
 !      -- xvelsurf
 
@@ -2030,11 +2443,10 @@ buffer = 'land_ice_surface_x_velocity'
 call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
 buffer = 'Surface velocity in x'
 call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
-call check( nf90_put_att(ncid, ncv, '_FillValue', &
-                                    real(no_value_large_dp,sp)) )
-call check( nf90_put_att(ncid, ncv, 'missing_value', &
-                                    real(no_value_large_dp,sp)) )
 call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping') )
+
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
 
 !      -- yvelsurf
 
@@ -2055,11 +2467,10 @@ buffer = 'land_ice_surface_y_velocity'
 call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
 buffer = 'Surface velocity in y'
 call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
-call check( nf90_put_att(ncid, ncv, '_FillValue', &
-                                    real(no_value_large_dp,sp)) )
-call check( nf90_put_att(ncid, ncv, 'missing_value', &
-                                    real(no_value_large_dp,sp)) )
 call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping') )
+
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
 
 !      -- zvelsurf
 
@@ -2080,23 +2491,22 @@ buffer = 'land_ice_surface_upward_velocity'
 call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
 buffer = 'Surface velocity in z'
 call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
-call check( nf90_put_att(ncid, ncv, '_FillValue', &
-                                    real(no_value_large_dp,sp)) )
-call check( nf90_put_att(ncid, ncv, 'missing_value', &
-                                    real(no_value_large_dp,sp)) )
 call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping') )
 
-!      -- horvelsurf
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
+
+!      -- hvelsurf
 
 call check( nf90_inq_dimid(ncid, 'x', nc3d(1)) )
 call check( nf90_inq_dimid(ncid, 'y', nc3d(2)) )
 call check( nf90_inq_dimid(ncid, 'time', nc3d(3)) )
 
 #if (NETCDF4_ENABLED==1)
-call check( nf90_def_var(ncid, 'horvelsurf', NF90_FLOAT, nc3d, ncv, &
+call check( nf90_def_var(ncid, 'hvelsurf', NF90_FLOAT, nc3d, ncv, &
             deflate_level=n_deflate_level, shuffle=flag_shuffle) )
 #else
-call check( nf90_def_var(ncid, 'horvelsurf', NF90_FLOAT, nc3d, ncv) )
+call check( nf90_def_var(ncid, 'hvelsurf', NF90_FLOAT, nc3d, ncv) )
 #endif
 
 buffer = 'm '//ch_time_unit//'-1'
@@ -2105,11 +2515,10 @@ buffer = 'land_ice_surface_horizontal_velocity'
 call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
 buffer = 'Horizontal surface velocity'
 call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
-call check( nf90_put_att(ncid, ncv, '_FillValue', &
-                                    real(no_value_large_dp,sp)) )
-call check( nf90_put_att(ncid, ncv, 'missing_value', &
-                                    real(no_value_large_dp,sp)) )
 call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping') )
+
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
 
 !      -- xvelbase
 
@@ -2130,11 +2539,10 @@ buffer = 'land_ice_basal_x_velocity'
 call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
 buffer = 'Basal velocity in x'
 call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
-call check( nf90_put_att(ncid, ncv, '_FillValue', &
-                                    real(no_value_large_dp,sp)) )
-call check( nf90_put_att(ncid, ncv, 'missing_value', &
-                                    real(no_value_large_dp,sp)) )
 call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping') )
+
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
 
 !      -- yvelbase
 
@@ -2155,11 +2563,10 @@ buffer = 'land_ice_basal_y_velocity'
 call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
 buffer = 'Basal velocity in y'
 call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
-call check( nf90_put_att(ncid, ncv, '_FillValue', &
-                                    real(no_value_large_dp,sp)) )
-call check( nf90_put_att(ncid, ncv, 'missing_value', &
-                                    real(no_value_large_dp,sp)) )
 call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping') )
+
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
 
 !      -- zvelbase
 
@@ -2180,23 +2587,22 @@ buffer = 'land_ice_basal_upward_velocity'
 call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
 buffer = 'Basal velocity in z'
 call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
-call check( nf90_put_att(ncid, ncv, '_FillValue', &
-                                    real(no_value_large_dp,sp)) )
-call check( nf90_put_att(ncid, ncv, 'missing_value', &
-                                    real(no_value_large_dp,sp)) )
 call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping') )
 
-!      -- horvelbase
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
+
+!      -- hvelbase
 
 call check( nf90_inq_dimid(ncid, 'x', nc3d(1)) )
 call check( nf90_inq_dimid(ncid, 'y', nc3d(2)) )
 call check( nf90_inq_dimid(ncid, 'time', nc3d(3)) )
 
 #if (NETCDF4_ENABLED==1)
-call check( nf90_def_var(ncid, 'horvelbase', NF90_FLOAT, nc3d, ncv, &
+call check( nf90_def_var(ncid, 'hvelbase', NF90_FLOAT, nc3d, ncv, &
             deflate_level=n_deflate_level, shuffle=flag_shuffle) )
 #else
-call check( nf90_def_var(ncid, 'horvelbase', NF90_FLOAT, nc3d, ncv) )
+call check( nf90_def_var(ncid, 'hvelbase', NF90_FLOAT, nc3d, ncv) )
 #endif
 
 buffer = 'm '//ch_time_unit//'-1'
@@ -2205,11 +2611,10 @@ buffer = 'land_ice_basal_horizontal_velocity'
 call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
 buffer = 'Horizontal basal velocity'
 call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
-call check( nf90_put_att(ncid, ncv, '_FillValue', &
-                                    real(no_value_large_dp,sp)) )
-call check( nf90_put_att(ncid, ncv, 'missing_value', &
-                                    real(no_value_large_dp,sp)) )
 call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping') )
+
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
 
 !      -- xvelmean
 
@@ -2230,11 +2635,10 @@ buffer = 'land_ice_vertical_mean_x_velocity'
 call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
 buffer = 'Mean velocity in x'
 call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
-call check( nf90_put_att(ncid, ncv, '_FillValue', &
-                                    real(no_value_large_dp,sp)) )
-call check( nf90_put_att(ncid, ncv, 'missing_value', &
-                                    real(no_value_large_dp,sp)) )
 call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping') )
+
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
 
 !      -- yvelmean
 
@@ -2255,23 +2659,22 @@ buffer = 'land_ice_vertical_mean_y_velocity'
 call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
 buffer = 'Mean velocity in y'
 call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
-call check( nf90_put_att(ncid, ncv, '_FillValue', &
-                                    real(no_value_large_dp,sp)) )
-call check( nf90_put_att(ncid, ncv, 'missing_value', &
-                                    real(no_value_large_dp,sp)) )
 call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping') )
 
-!      -- horvelmean
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
+
+!      -- hvelmean
 
 call check( nf90_inq_dimid(ncid, 'x', nc3d(1)) )
 call check( nf90_inq_dimid(ncid, 'y', nc3d(2)) )
 call check( nf90_inq_dimid(ncid, 'time', nc3d(3)) )
 
 #if (NETCDF4_ENABLED==1)
-call check( nf90_def_var(ncid, 'horvelmean', NF90_FLOAT, nc3d, ncv, &
+call check( nf90_def_var(ncid, 'hvelmean', NF90_FLOAT, nc3d, ncv, &
             deflate_level=n_deflate_level, shuffle=flag_shuffle) )
 #else
-call check( nf90_def_var(ncid, 'horvelmean', NF90_FLOAT, nc3d, ncv) )
+call check( nf90_def_var(ncid, 'hvelmean', NF90_FLOAT, nc3d, ncv) )
 #endif
 
 buffer = 'm '//ch_time_unit//'-1'
@@ -2280,11 +2683,10 @@ buffer = 'land_ice_vertical_mean_horizontal_velocity'
 call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
 buffer = 'Horizontal mean velocity'
 call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
-call check( nf90_put_att(ncid, ncv, '_FillValue', &
-                                    real(no_value_large_dp,sp)) )
-call check( nf90_put_att(ncid, ncv, 'missing_value', &
-                                    real(no_value_large_dp,sp)) )
 call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping') )
+
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
 
 !      -- litemptop
 
@@ -2301,15 +2703,38 @@ call check( nf90_def_var(ncid, 'litemptop', NF90_FLOAT, nc3d, ncv) )
 
 buffer = 'K'
 call check( nf90_put_att(ncid, ncv, 'units', trim(buffer)) )
-buffer = 'temperature_at_top_of_ice_sheet_model'
+buffer = 'temperature_at_top_of_ice_sheet'
 call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
 buffer = 'Surface temperature'
 call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
-call check( nf90_put_att(ncid, ncv, '_FillValue', &
-                                    real(no_value_large_dp,sp)) )
-call check( nf90_put_att(ncid, ncv, 'missing_value', &
-                                    real(no_value_large_dp,sp)) )
 call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping') )
+
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
+
+!      -- litempavg
+
+call check( nf90_inq_dimid(ncid, 'x', nc3d(1)) )
+call check( nf90_inq_dimid(ncid, 'y', nc3d(2)) )
+call check( nf90_inq_dimid(ncid, 'time', nc3d(3)) )
+
+#if (NETCDF4_ENABLED==1)
+call check( nf90_def_var(ncid, 'litempavg', NF90_FLOAT, nc3d, ncv, &
+            deflate_level=n_deflate_level, shuffle=flag_shuffle) )
+#else
+call check( nf90_def_var(ncid, 'litempavg', NF90_FLOAT, nc3d, ncv) )
+#endif
+
+buffer = 'K'
+call check( nf90_put_att(ncid, ncv, 'units', trim(buffer)) )
+buffer = 'land_ice_vertical_mean_temperature'
+call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
+buffer = 'Vertical mean (depth-averaged) temperature'
+call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
+call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping') )
+
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
 
 !      -- litempbot
 
@@ -2326,15 +2751,14 @@ call check( nf90_def_var(ncid, 'litempbot', NF90_FLOAT, nc3d, ncv) )
 
 buffer = 'K'
 call check( nf90_put_att(ncid, ncv, 'units', trim(buffer)) )
-buffer = 'temperature_at_base_of_ice_sheet_model'
+buffer = 'temperature_at_base_of_ice_sheet'
 call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
 buffer = 'Basal temperature'
 call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
-call check( nf90_put_att(ncid, ncv, '_FillValue', &
-                                    real(no_value_large_dp,sp)) )
-call check( nf90_put_att(ncid, ncv, 'missing_value', &
-                                    real(no_value_large_dp,sp)) )
 call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping') )
+
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
 
 !      -- litempbotgr
 
@@ -2355,11 +2779,10 @@ buffer = 'temperature_at_base_of_grounded_ice_sheet'
 call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
 buffer = 'Basal temperature for grounded ice'
 call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
-call check( nf90_put_att(ncid, ncv, '_FillValue', &
-                                    real(no_value_large_dp,sp)) )
-call check( nf90_put_att(ncid, ncv, 'missing_value', &
-                                    real(no_value_large_dp,sp)) )
 call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping') )
+
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
 
 !      -- litempbotfl
 
@@ -2380,11 +2803,82 @@ buffer = 'temperature_at_base_of_floating_ice_shelf'
 call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
 buffer = 'Basal temperature for floating ice'
 call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
-call check( nf90_put_att(ncid, ncv, '_FillValue', &
-                                    real(no_value_large_dp,sp)) )
-call check( nf90_put_att(ncid, ncv, 'missing_value', &
-                                    real(no_value_large_dp,sp)) )
 call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping') )
+
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
+
+!      -- litempgrad
+
+call check( nf90_inq_dimid(ncid, 'x', nc3d(1)) )
+call check( nf90_inq_dimid(ncid, 'y', nc3d(2)) )
+call check( nf90_inq_dimid(ncid, 'time', nc3d(3)) )
+
+#if (NETCDF4_ENABLED==1)
+call check( nf90_def_var(ncid, 'litempgrad', NF90_FLOAT, nc3d, ncv, &
+            deflate_level=n_deflate_level, shuffle=flag_shuffle) )
+#else
+call check( nf90_def_var(ncid, 'litempgrad', NF90_FLOAT, nc3d, ncv) )
+#endif
+
+buffer = 'K m-1'
+call check( nf90_put_att(ncid, ncv, 'units', trim(buffer)) )
+buffer = 'vertical_temperature_gradient_at_base_of_ice_sheet'
+call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
+buffer = 'Vertical temperature gradient at the ice base'
+call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
+call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping') )
+
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
+
+!      -- litempgradgr
+
+call check( nf90_inq_dimid(ncid, 'x', nc3d(1)) )
+call check( nf90_inq_dimid(ncid, 'y', nc3d(2)) )
+call check( nf90_inq_dimid(ncid, 'time', nc3d(3)) )
+
+#if (NETCDF4_ENABLED==1)
+call check( nf90_def_var(ncid, 'litempgradgr', NF90_FLOAT, nc3d, ncv, &
+            deflate_level=n_deflate_level, shuffle=flag_shuffle) )
+#else
+call check( nf90_def_var(ncid, 'litempgradgr', NF90_FLOAT, nc3d, ncv) )
+#endif
+
+buffer = 'K m-1'
+call check( nf90_put_att(ncid, ncv, 'units', trim(buffer)) )
+buffer = 'vertical_temperature_gradient_at_base_of_grounded_ice_sheet'
+call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
+buffer = 'Vertical temperature gradient at the grounded ice base'
+call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
+call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping') )
+
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
+
+!      -- litempgradfl
+
+call check( nf90_inq_dimid(ncid, 'x', nc3d(1)) )
+call check( nf90_inq_dimid(ncid, 'y', nc3d(2)) )
+call check( nf90_inq_dimid(ncid, 'time', nc3d(3)) )
+
+#if (NETCDF4_ENABLED==1)
+call check( nf90_def_var(ncid, 'litempgradfl', NF90_FLOAT, nc3d, ncv, &
+            deflate_level=n_deflate_level, shuffle=flag_shuffle) )
+#else
+call check( nf90_def_var(ncid, 'litempgradfl', NF90_FLOAT, nc3d, ncv) )
+#endif
+
+buffer = 'K m-1'
+call check( nf90_put_att(ncid, ncv, 'units', trim(buffer)) )
+buffer = 'vertical_temperature_gradient_at_base_of_floating_ice_shelf'
+call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
+buffer = 'Vertical temperature gradient at the floating ice base'
+call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
+call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping') )
+
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
 
 !      -- strbasemag
 
@@ -2405,11 +2899,10 @@ buffer = 'land_ice_basal_drag'
 call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
 buffer = 'Basal drag'
 call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
-call check( nf90_put_att(ncid, ncv, '_FillValue', &
-                                    real(no_value_large_dp,sp)) )
-call check( nf90_put_att(ncid, ncv, 'missing_value', &
-                                    real(no_value_large_dp,sp)) )
 call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping') )
+
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
 
 !      -- sftgif
 
@@ -2430,11 +2923,10 @@ buffer = 'land_ice_area_fraction'
 call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
 buffer = 'Land ice area fraction'
 call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
-call check( nf90_put_att(ncid, ncv, '_FillValue', &
-                                    real(no_value_large_dp,sp)) )
-call check( nf90_put_att(ncid, ncv, 'missing_value', &
-                                    real(no_value_large_dp,sp)) )
 call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping') )
+
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
 
 !      -- sftgrf
 
@@ -2455,11 +2947,10 @@ buffer = 'grounded_ice_sheet_area_fraction'
 call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
 buffer = 'Grounded ice sheet area fraction'
 call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
-call check( nf90_put_att(ncid, ncv, '_FillValue', &
-                                    real(no_value_large_dp,sp)) )
-call check( nf90_put_att(ncid, ncv, 'missing_value', &
-                                    real(no_value_large_dp,sp)) )
 call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping') )
+
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
 
 !      -- sftflf
 
@@ -2480,11 +2971,10 @@ buffer = 'floating_ice_shelf_area_fraction'
 call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
 buffer = 'Floating ice sheet area fraction'
 call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
-call check( nf90_put_att(ncid, ncv, '_FillValue', &
-                                    real(no_value_large_dp,sp)) )
-call check( nf90_put_att(ncid, ncv, 'missing_value', &
-                                    real(no_value_large_dp,sp)) )
 call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping') )
+
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
 
 !    ---- Flux variables
 
@@ -2509,11 +2999,10 @@ buffer = 'land_ice_surface_specific_mass_balance_flux'
 call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
 buffer = 'Surface mass balance flux'
 call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
-call check( nf90_put_att(ncid, ncv, '_FillValue', &
-                                    real(no_value_large_dp,sp)) )
-call check( nf90_put_att(ncid, ncv, 'missing_value', &
-                                    real(no_value_large_dp,sp)) )
 call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping') )
+
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
 
 !      -- libmassbf
 
@@ -2534,11 +3023,10 @@ buffer = 'land_ice_basal_specific_mass_balance_flux'
 call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
 buffer = 'Basal mass balance flux'
 call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
-call check( nf90_put_att(ncid, ncv, '_FillValue', &
-                                    real(no_value_large_dp,sp)) )
-call check( nf90_put_att(ncid, ncv, 'missing_value', &
-                                    real(no_value_large_dp,sp)) )
 call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping') )
+
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
 
 !      -- libmassbfgr
 
@@ -2559,11 +3047,10 @@ buffer = 'grounded_ice_sheet_basal_specific_mass_balance_flux'
 call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
 buffer = 'Basal mass balance flux for grounded ice'
 call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
-call check( nf90_put_att(ncid, ncv, '_FillValue', &
-                                    real(no_value_large_dp,sp)) )
-call check( nf90_put_att(ncid, ncv, 'missing_value', &
-                                    real(no_value_large_dp,sp)) )
 call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping') )
+
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
 
 !      -- libmassbffl
 
@@ -2584,11 +3071,10 @@ buffer = 'floating_ice_shelf_basal_specific_mass_balance_flux'
 call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
 buffer = 'Basal mass balance flux for floating ice'
 call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
-call check( nf90_put_att(ncid, ncv, '_FillValue', &
-                                    real(no_value_large_dp,sp)) )
-call check( nf90_put_att(ncid, ncv, 'missing_value', &
-                                    real(no_value_large_dp,sp)) )
 call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping') )
+
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
 
 !      -- hfgeoubed
 
@@ -2609,11 +3095,10 @@ buffer = 'upward_geothermal_heat_flux_in_land_ice'
 call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
 buffer = 'Geothermal heat flux'
 call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
-call check( nf90_put_att(ncid, ncv, '_FillValue', &
-                                    real(no_value_large_dp,sp)) )
-call check( nf90_put_att(ncid, ncv, 'missing_value', &
-                                    real(no_value_large_dp,sp)) )
 call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping') )
+
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
 
 !      -- dlithkdt
 
@@ -2634,11 +3119,10 @@ buffer = 'tendency_of_land_ice_thickness'
 call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
 buffer = 'Ice thickness change'
 call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
-call check( nf90_put_att(ncid, ncv, '_FillValue', &
-                                    real(no_value_large_dp,sp)) )
-call check( nf90_put_att(ncid, ncv, 'missing_value', &
-                                    real(no_value_large_dp,sp)) )
 call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping') )
+
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
 
 !      -- licalvf
 
@@ -2659,11 +3143,10 @@ buffer = 'land_ice_specific_mass_flux_due_to_calving'
 call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
 buffer = 'Calving flux'
 call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
-call check( nf90_put_att(ncid, ncv, '_FillValue', &
-                                    real(no_value_large_dp,sp)) )
-call check( nf90_put_att(ncid, ncv, 'missing_value', &
-                                    real(no_value_large_dp,sp)) )
 call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping') )
+
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
 
 !      -- lifmassbf
 
@@ -2680,40 +3163,38 @@ call check( nf90_def_var(ncid, 'lifmassbf', NF90_FLOAT, nc3d, ncv) )
 
 buffer = 'kg m-2 '//ch_time_unit//'-1'
 call check( nf90_put_att(ncid, ncv, 'units', trim(buffer)) )
-buffer = 'land_ice_specific_mass_flux_due_to_calving_and_ice_front_melting'
+buffer = 'land_ice_specific_mass_flux_due_to_ice_front_melting'
 call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
-buffer = 'Ice front melt and calving flux'
+buffer = 'Frontal melting'
 call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
-call check( nf90_put_att(ncid, ncv, '_FillValue', &
-                                    real(no_value_large_dp,sp)) )
-call check( nf90_put_att(ncid, ncv, 'missing_value', &
-                                    real(no_value_large_dp,sp)) )
 call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping') )
 
-!%% !      -- ligroundf
-!%%
-!%% call check( nf90_inq_dimid(ncid, 'x', nc3d(1)) )
-!%% call check( nf90_inq_dimid(ncid, 'y', nc3d(2)) )
-!%% call check( nf90_inq_dimid(ncid, 'time', nc3d(3)) )
-!%%
-!%% #if (NETCDF4_ENABLED==1)
-!%% call check( nf90_def_var(ncid, 'ligroundf', NF90_FLOAT, nc3d, ncv, &
-!%%             deflate_level=n_deflate_level, shuffle=flag_shuffle) )
-!%% #else
-!%% call check( nf90_def_var(ncid, 'ligroundf', NF90_FLOAT, nc3d, ncv) )
-!%% #endif
-!%%
-!%% buffer = 'kg m-2 '//ch_time_unit//'-1'
-!%% call check( nf90_put_att(ncid, ncv, 'units', trim(buffer)) )
-!%% buffer = 'land_ice_specific_mass_flux_at_grounding_line'
-!%% call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
-!%% buffer = 'Grounding line flux'
-!%% call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
-!%% call check( nf90_put_att(ncid, ncv, '_FillValue', &
-!%%                                     real(no_value_large_dp,sp)) )
-!%% call check( nf90_put_att(ncid, ncv, 'missing_value', &
-!%%                                     real(no_value_large_dp,sp)) )
-!%% call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping') )
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
+
+!      -- ligroundf
+
+call check( nf90_inq_dimid(ncid, 'x', nc3d(1)) )
+call check( nf90_inq_dimid(ncid, 'y', nc3d(2)) )
+call check( nf90_inq_dimid(ncid, 'time', nc3d(3)) )
+
+#if (NETCDF4_ENABLED==1)
+call check( nf90_def_var(ncid, 'ligroundf', NF90_FLOAT, nc3d, ncv, &
+            deflate_level=n_deflate_level, shuffle=flag_shuffle) )
+#else
+call check( nf90_def_var(ncid, 'ligroundf', NF90_FLOAT, nc3d, ncv) )
+#endif
+
+buffer = 'kg m-2 '//ch_time_unit//'-1'
+call check( nf90_put_att(ncid, ncv, 'units', trim(buffer)) )
+buffer = 'land_ice_specific_mass_flux_at_grounding_line'
+call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)) )
+buffer = 'Grounding line flux'
+call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)) )
+call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping') )
+
+call check( nf90_put_att(ncid, ncv, '_FillValue', NF90_FILL_FLOAT) )
+call check( nf90_put_att(ncid, ncv, 'missing_value', NF90_FILL_FLOAT) )
 
 end if
 
@@ -2726,16 +3207,18 @@ call check( nf90_enddef(ncid) )
 end subroutine init_ismip_netcdf
 
 !-------------------------------------------------------------------------------
-!> Writing of ISMIP6 NetCDF file.
+!> Writing of ISMIP7 NetCDF file.
 !-------------------------------------------------------------------------------
 subroutine write_ismip_netcdf(run_name, n_variable_dim, n_variable_type, &
                     n, ncid, mapping_aux, &
                     year2sec_aux, &
                     time_aux, year_aux, time_bnds_val, x_val, y_val, &
                     lon_val, lat_val, &
-                    lim_aux, limnsw_aux, iareagr_aux, iareafl_aux, &
+                    lim_aux, limgr_aux, limfl_aux, limnsw_aux, &
+                    iareagr_aux, iareafl_aux, &
                     dlimdt_aux, tendacabf_aux, &
-                    tendlibmassbf_aux, tendlibmassbffl_aux, &
+                    tendlibmassbf_aux, &
+                    tendlibmassbfgr_aux, tendlibmassbffl_aux, &
                     tendlicalvf_aux, tendlifmassbf_aux, &
                     tendligroundf_aux, &
                     lithk_val, orog_val, base_val, topg_val, &
@@ -2743,11 +3226,12 @@ subroutine write_ismip_netcdf(run_name, n_variable_dim, n_variable_type, &
                     libmassbf_val, libmassbfgr_val, libmassbffl_val, &
                     hfgeoubed_val, &
                     dlithkdt_val, &
-                    xvelsurf_val, yvelsurf_val, zvelsurf_val, horvelsurf_val, &
-                    xvelbase_val, yvelbase_val, zvelbase_val, horvelbase_val, &
-                    xvelmean_val, yvelmean_val, horvelmean_val, &
-                    litemptop_val, &
+                    xvelsurf_val, yvelsurf_val, zvelsurf_val, hvelsurf_val, &
+                    xvelbase_val, yvelbase_val, zvelbase_val, hvelbase_val, &
+                    xvelmean_val, yvelmean_val, hvelmean_val, &
+                    litemptop_val, litempavg_val, &
                     litempbot_val, litempbotgr_val, litempbotfl_val, &
+                    litempgrad_val, litempgradgr_val, litempgradfl_val, &
                     strbasemag_val, &
                     licalvf_val, lifmassbf_val, ligroundf_val, &
                     sftgif_val, sftgrf_val, sftflf_val)
@@ -2769,12 +3253,15 @@ real(dp),           intent(in) :: y_val(0:JMAX)
 real(dp),           intent(in) :: lon_val(0:IMAX,0:JMAX)
 real(dp),           intent(in) :: lat_val(0:IMAX,0:JMAX)
 real(dp),           intent(in) :: lim_aux
+real(dp),           intent(in) :: limgr_aux
+real(dp),           intent(in) :: limfl_aux
 real(dp),           intent(in) :: limnsw_aux
 real(dp),           intent(in) :: iareagr_aux
 real(dp),           intent(in) :: iareafl_aux
 real(dp),           intent(in) :: dlimdt_aux
 real(dp),           intent(in) :: tendacabf_aux
 real(dp),           intent(in) :: tendlibmassbf_aux
+real(dp),           intent(in) :: tendlibmassbfgr_aux
 real(dp),           intent(in) :: tendlibmassbffl_aux
 real(dp),           intent(in) :: tendlicalvf_aux
 real(dp),           intent(in) :: tendlifmassbf_aux
@@ -2792,18 +3279,22 @@ real(dp),           intent(in) :: dlithkdt_val(0:IMAX,0:JMAX)
 real(dp),           intent(in) :: xvelsurf_val(0:IMAX,0:JMAX)
 real(dp),           intent(in) :: yvelsurf_val(0:IMAX,0:JMAX)
 real(dp),           intent(in) :: zvelsurf_val(0:IMAX,0:JMAX)
-real(dp),           intent(in) :: horvelsurf_val(0:IMAX,0:JMAX)
+real(dp),           intent(in) :: hvelsurf_val(0:IMAX,0:JMAX)
 real(dp),           intent(in) :: xvelbase_val(0:IMAX,0:JMAX)
 real(dp),           intent(in) :: yvelbase_val(0:IMAX,0:JMAX)
 real(dp),           intent(in) :: zvelbase_val(0:IMAX,0:JMAX)
-real(dp),           intent(in) :: horvelbase_val(0:IMAX,0:JMAX)
+real(dp),           intent(in) :: hvelbase_val(0:IMAX,0:JMAX)
 real(dp),           intent(in) :: xvelmean_val(0:IMAX,0:JMAX)
 real(dp),           intent(in) :: yvelmean_val(0:IMAX,0:JMAX)
-real(dp),           intent(in) :: horvelmean_val(0:IMAX,0:JMAX)
+real(dp),           intent(in) :: hvelmean_val(0:IMAX,0:JMAX)
 real(dp),           intent(in) :: litemptop_val(0:IMAX,0:JMAX)
+real(dp),           intent(in) :: litempavg_val(0:IMAX,0:JMAX)
 real(dp),           intent(in) :: litempbot_val(0:IMAX,0:JMAX)
 real(dp),           intent(in) :: litempbotgr_val(0:IMAX,0:JMAX)
 real(dp),           intent(in) :: litempbotfl_val(0:IMAX,0:JMAX)
+real(dp),           intent(in) :: litempgrad_val(0:IMAX,0:JMAX)
+real(dp),           intent(in) :: litempgradgr_val(0:IMAX,0:JMAX)
+real(dp),           intent(in) :: litempgradfl_val(0:IMAX,0:JMAX)
 real(dp),           intent(in) :: strbasemag_val(0:IMAX,0:JMAX)
 real(dp),           intent(in) :: licalvf_val(0:IMAX,0:JMAX)
 real(dp),           intent(in) :: lifmassbf_val(0:IMAX,0:JMAX)
@@ -2839,12 +3330,15 @@ integer(i4b) :: mapping_val(1)
 real(dp)     :: year2sec_val(1)
 real(dp)     :: time_val(1), year_val(1)
 real(dp)     :: lim_val(1)
+real(dp)     :: limgr_val(1)
+real(dp)     :: limfl_val(1)
 real(dp)     :: limnsw_val(1)
 real(dp)     :: iareagr_val(1)
 real(dp)     :: iareafl_val(1)
 real(dp)     :: dlimdt_val(1)
 real(dp)     :: tendacabf_val(1)
 real(dp)     :: tendlibmassbf_val(1)
+real(dp)     :: tendlibmassbfgr_val(1)
 real(dp)     :: tendlibmassbffl_val(1)
 real(dp)     :: tendlicalvf_val(1)
 real(dp)     :: tendlifmassbf_val(1)
@@ -2855,12 +3349,15 @@ year2sec_val(1)        = year2sec_aux
 time_val(1)            = time_aux
 year_val(1)            = year_aux
 lim_val(1)             = lim_aux
+limgr_val(1)           = limgr_aux
+limfl_val(1)           = limfl_aux
 limnsw_val(1)          = limnsw_aux
 iareagr_val(1)         = iareagr_aux
 iareafl_val(1)         = iareafl_aux
 dlimdt_val(1)          = dlimdt_aux
 tendacabf_val(1)       = tendacabf_aux
 tendlibmassbf_val(1)   = tendlibmassbf_aux
+tendlibmassbfgr_val(1) = tendlibmassbfgr_aux
 tendlibmassbffl_val(1) = tendlibmassbffl_aux
 tendlicalvf_val(1)     = tendlicalvf_aux
 tendlifmassbf_val(1)   = tendlifmassbf_aux
@@ -2954,6 +3451,16 @@ nc1cor(1) = n
 nc1cnt(1) = 1
 call check( nf90_put_var(ncid, ncv, lim_val, start=nc1cor, count=nc1cnt) )
 
+call check( nf90_inq_varid(ncid, 'limgr', ncv) )
+nc1cor(1) = n
+nc1cnt(1) = 1
+call check( nf90_put_var(ncid, ncv, limgr_val, start=nc1cor, count=nc1cnt) )
+
+call check( nf90_inq_varid(ncid, 'limfl', ncv) )
+nc1cor(1) = n
+nc1cnt(1) = 1
+call check( nf90_put_var(ncid, ncv, limfl_val, start=nc1cor, count=nc1cnt) )
+
 call check( nf90_inq_varid(ncid, 'limnsw', ncv) )
 nc1cor(1) = n
 nc1cnt(1) = 1
@@ -2988,6 +3495,11 @@ nc1cor(1) = n
 nc1cnt(1) = 1
 call check( nf90_put_var(ncid, ncv, tendlibmassbf_val, start=nc1cor, count=nc1cnt) )
 
+call check( nf90_inq_varid(ncid, 'tendlibmassbfgr', ncv) )
+nc1cor(1) = n
+nc1cnt(1) = 1
+call check( nf90_put_var(ncid, ncv, tendlibmassbfgr_val, start=nc1cor, count=nc1cnt) )
+
 call check( nf90_inq_varid(ncid, 'tendlibmassbffl', ncv) )
 nc1cor(1) = n
 nc1cnt(1) = 1
@@ -3003,10 +3515,10 @@ nc1cor(1) = n
 nc1cnt(1) = 1
 call check( nf90_put_var(ncid, ncv, tendlifmassbf_val, start=nc1cor, count=nc1cnt) )
 
-!%% call check( nf90_inq_varid(ncid, 'tendligroundf', ncv) )
-!%% nc1cor(1) = n
-!%% nc1cnt(1) = 1
-!%% call check( nf90_put_var(ncid, ncv, tendligroundf_val, start=nc1cor, count=nc1cnt) )
+call check( nf90_inq_varid(ncid, 'tendligroundf', ncv) )
+nc1cor(1) = n
+nc1cnt(1) = 1
+call check( nf90_put_var(ncid, ncv, tendligroundf_val, start=nc1cor, count=nc1cnt) )
 
 end if
 
@@ -3083,14 +3595,14 @@ nc3cnt(2) = JMAX + 1
 nc3cnt(3) = 1
 call check( nf90_put_var(ncid, ncv, zvelsurf_val, start=nc3cor, count=nc3cnt) )
 
-call check( nf90_inq_varid(ncid, 'horvelsurf', ncv) )
+call check( nf90_inq_varid(ncid, 'hvelsurf', ncv) )
 nc3cor(1) = 1
 nc3cor(2) = 1
 nc3cor(3) = n
 nc3cnt(1) = IMAX + 1
 nc3cnt(2) = JMAX + 1
 nc3cnt(3) = 1
-call check( nf90_put_var(ncid, ncv, horvelsurf_val, start=nc3cor, count=nc3cnt) )
+call check( nf90_put_var(ncid, ncv, hvelsurf_val, start=nc3cor, count=nc3cnt) )
 
 call check( nf90_inq_varid(ncid, 'xvelbase', ncv) )
 nc3cor(1) = 1
@@ -3119,14 +3631,14 @@ nc3cnt(2) = JMAX + 1
 nc3cnt(3) = 1
 call check( nf90_put_var(ncid, ncv, zvelbase_val, start=nc3cor, count=nc3cnt) )
 
-call check( nf90_inq_varid(ncid, 'horvelbase', ncv) )
+call check( nf90_inq_varid(ncid, 'hvelbase', ncv) )
 nc3cor(1) = 1
 nc3cor(2) = 1
 nc3cor(3) = n
 nc3cnt(1) = IMAX + 1
 nc3cnt(2) = JMAX + 1
 nc3cnt(3) = 1
-call check( nf90_put_var(ncid, ncv, horvelbase_val, start=nc3cor, count=nc3cnt) )
+call check( nf90_put_var(ncid, ncv, hvelbase_val, start=nc3cor, count=nc3cnt) )
 
 call check( nf90_inq_varid(ncid, 'xvelmean', ncv) )
 nc3cor(1) = 1
@@ -3146,14 +3658,14 @@ nc3cnt(2) = JMAX + 1
 nc3cnt(3) = 1
 call check( nf90_put_var(ncid, ncv, yvelmean_val, start=nc3cor, count=nc3cnt) )
 
-call check( nf90_inq_varid(ncid, 'horvelmean', ncv) )
+call check( nf90_inq_varid(ncid, 'hvelmean', ncv) )
 nc3cor(1) = 1
 nc3cor(2) = 1
 nc3cor(3) = n
 nc3cnt(1) = IMAX + 1
 nc3cnt(2) = JMAX + 1
 nc3cnt(3) = 1
-call check( nf90_put_var(ncid, ncv, horvelmean_val, start=nc3cor, count=nc3cnt) )
+call check( nf90_put_var(ncid, ncv, hvelmean_val, start=nc3cor, count=nc3cnt) )
 
 call check( nf90_inq_varid(ncid, 'litemptop', ncv) )
 nc3cor(1) = 1
@@ -3163,6 +3675,15 @@ nc3cnt(1) = IMAX + 1
 nc3cnt(2) = JMAX + 1
 nc3cnt(3) = 1
 call check( nf90_put_var(ncid, ncv, litemptop_val, start=nc3cor, count=nc3cnt) )
+
+call check( nf90_inq_varid(ncid, 'litempavg', ncv) )
+nc3cor(1) = 1
+nc3cor(2) = 1
+nc3cor(3) = n
+nc3cnt(1) = IMAX + 1
+nc3cnt(2) = JMAX + 1
+nc3cnt(3) = 1
+call check( nf90_put_var(ncid, ncv, litempavg_val, start=nc3cor, count=nc3cnt) )
 
 call check( nf90_inq_varid(ncid, 'litempbot', ncv) )
 nc3cor(1) = 1
@@ -3190,6 +3711,33 @@ nc3cnt(1) = IMAX + 1
 nc3cnt(2) = JMAX + 1
 nc3cnt(3) = 1
 call check( nf90_put_var(ncid, ncv, litempbotfl_val, start=nc3cor, count=nc3cnt) )
+
+call check( nf90_inq_varid(ncid, 'litempgrad', ncv) )
+nc3cor(1) = 1
+nc3cor(2) = 1
+nc3cor(3) = n
+nc3cnt(1) = IMAX + 1
+nc3cnt(2) = JMAX + 1
+nc3cnt(3) = 1
+call check( nf90_put_var(ncid, ncv, litempgrad_val, start=nc3cor, count=nc3cnt) )
+
+call check( nf90_inq_varid(ncid, 'litempgradgr', ncv) )
+nc3cor(1) = 1
+nc3cor(2) = 1
+nc3cor(3) = n
+nc3cnt(1) = IMAX + 1
+nc3cnt(2) = JMAX + 1
+nc3cnt(3) = 1
+call check( nf90_put_var(ncid, ncv, litempgradgr_val, start=nc3cor, count=nc3cnt) )
+
+call check( nf90_inq_varid(ncid, 'litempgradfl', ncv) )
+nc3cor(1) = 1
+nc3cor(2) = 1
+nc3cor(3) = n
+nc3cnt(1) = IMAX + 1
+nc3cnt(2) = JMAX + 1
+nc3cnt(3) = 1
+call check( nf90_put_var(ncid, ncv, litempgradfl_val, start=nc3cor, count=nc3cnt) )
 
 call check( nf90_inq_varid(ncid, 'strbasemag', ncv) )
 nc3cor(1) = 1
@@ -3303,14 +3851,14 @@ nc3cnt(2) = JMAX + 1
 nc3cnt(3) = 1
 call check( nf90_put_var(ncid, ncv, lifmassbf_val, start=nc3cor, count=nc3cnt) )
 
-!%% call check( nf90_inq_varid(ncid, 'ligroundf', ncv) )
-!%% nc3cor(1) = 1
-!%% nc3cor(2) = 1
-!%% nc3cor(3) = n
-!%% nc3cnt(1) = IMAX + 1
-!%% nc3cnt(2) = JMAX + 1
-!%% nc3cnt(3) = 1
-!%% call check( nf90_put_var(ncid, ncv, ligroundf_val, start=nc3cor, count=nc3cnt) )
+call check( nf90_inq_varid(ncid, 'ligroundf', ncv) )
+nc3cor(1) = 1
+nc3cor(2) = 1
+nc3cor(3) = n
+nc3cnt(1) = IMAX + 1
+nc3cnt(2) = JMAX + 1
+nc3cnt(3) = 1
+call check( nf90_put_var(ncid, ncv, ligroundf_val, start=nc3cor, count=nc3cnt) )
 
 end if
 
@@ -3319,7 +3867,7 @@ end if
 end subroutine write_ismip_netcdf
 
 !-------------------------------------------------------------------------------
-!> Closing of ISMIP6 NetCDF file.
+!> Closing of ISMIP7 NetCDF file.
 !-------------------------------------------------------------------------------
 subroutine close_ismip_netcdf(ncid)
 

@@ -4,8 +4,8 @@
 !             (SImulation COde for POLythermal Ice Sheets)
 !
 #define       MODEL_SICOPOLIS
-#define       VERSION '25'
-#define       DATE    '2025-06-29'
+#define       VERSION '26'
+#define       DATE    '2026-11-12'
 !
 !! Main program of SICOPOLIS.
 !!
@@ -133,9 +133,7 @@
 #include "subroutines/general/flag_update_gf_gl_cf_m.F90"
 #include "subroutines/general/pdd_m.F90"
 
-#if (MARGIN==2 || MARGIN==3)
-#include "subroutines/general/calving_m.F90"
-#endif
+#include "subroutines/general/frontal_ablation_m.F90"
 
 #if (defined(GRL) && DISC>0)
 #include "subroutines/general/discharge_workers_m.F90"
@@ -169,7 +167,7 @@
 #include "subroutines/general/mars_instemp_m.f90"
 #endif
 
-#include "subroutines/general/calc_temp_melt_bas_m.F90"
+#include "subroutines/general/calc_temp_aux_m.F90"
 #include "subroutines/general/calc_bas_melt_m.F90"
 #include "subroutines/general/calc_thk_water_bas_m.F90"
 

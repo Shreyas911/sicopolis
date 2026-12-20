@@ -6,7 +6,7 @@
 !!
 !!##### Authors
 !!
-!! Ralf Greve, Reinhard Calov, Tatsuru Sato
+!! Ralf Greve, Reinhard Calov, Tatsuru Sato, Nicolas Sartore
 !!
 !!##### License
 !!
@@ -143,8 +143,8 @@ subroutine calc_thk_sia_expl(time, dtime, dxi, deta)
 
 !$ use omp_lib
 
-#if (RETREAT_MASK==1 || ICE_SHELF_COLLAPSE_MASK==1)
-  use calving_m
+#if (ICE_SHELF_COLLAPSE_MASK==1)
+  use frontal_ablation_m
 #endif
 
 implicit none
@@ -220,7 +220,7 @@ do ij=1, (IMAX+1)*(JMAX+1)
 
 !  ------ Calving due to prescribed retreat mask
 
-#if (RETREAT_MASK==1 || ICE_SHELF_COLLAPSE_MASK==1)
+#if (ICE_SHELF_COLLAPSE_MASK==1)
    call calving_retreat_mask(time, dtime, i, j)
 #endif
 
@@ -238,8 +238,8 @@ subroutine calc_thk_sia_impl(time, dtime, dxi, deta)
 
 use sico_maths_m
 
-#if (RETREAT_MASK==1 || ICE_SHELF_COLLAPSE_MASK==1)
-  use calving_m
+#if (ICE_SHELF_COLLAPSE_MASK==1)
+  use frontal_ablation_m
 #endif
 
 implicit none
@@ -471,7 +471,7 @@ do ij=1, (IMAX+1)*(JMAX+1)
 
 !-------- Calving due to prescribed retreat mask --------
 
-#if (RETREAT_MASK==1 || ICE_SHELF_COLLAPSE_MASK==1)
+#if (ICE_SHELF_COLLAPSE_MASK==1)
    call calving_retreat_mask(time, dtime, i, j)
 #endif
 
@@ -489,8 +489,8 @@ subroutine calc_thk_expl(time, dtime, dxi, deta)
 
 !$ use omp_lib
 
-#if (RETREAT_MASK==1 || ICE_SHELF_COLLAPSE_MASK==1)
-  use calving_m
+#if (ICE_SHELF_COLLAPSE_MASK==1)
+  use frontal_ablation_m
 #endif
 
 implicit none
@@ -597,7 +597,7 @@ do ij=1, (IMAX+1)*(JMAX+1)
 
 !  ------ Calving due to prescribed retreat mask
 
-#if (RETREAT_MASK==1 || ICE_SHELF_COLLAPSE_MASK==1)
+#if (ICE_SHELF_COLLAPSE_MASK==1)
    call calving_retreat_mask(time, dtime, i, j)
 #endif
 
@@ -749,7 +749,7 @@ end subroutine apply_mb_source
 
   end if
 
-  if (target_topo_tau*sec2year > no_value_pos_1) then
+  if (target_topo_tau*sec2year > r_no_value_pos_1) then
              ! relaxation time target_topo_tau interpreted as infinity
 
      target_topo_tau = huge(1.0_dp)
@@ -776,7 +776,7 @@ end subroutine apply_mb_source
 
   target_topo_tau = target_topo_tau_0
 
-  if (target_topo_tau*sec2year > no_value_pos_1) then
+  if (target_topo_tau*sec2year > r_no_value_pos_1) then
              ! relaxation time target_topo_tau interpreted as infinity
 
      target_topo_tau = huge(1.0_dp)
@@ -860,15 +860,39 @@ end if
 !  ------ Enforce connectivity of the ocean
 
 #if (!defined(OCEAN_CONNECTIVITY) || OCEAN_CONNECTIVITY==1)
-   call ocean_connect()
+   call ocean_connect(n_connectivity=8)
+#elif (OCEAN_CONNECTIVITY==2)
+   call ocean_connect(n_connectivity=4)
 #elif (OCEAN_CONNECTIVITY==0)
    !%% continue
 #else
    errormsg = ' >>> calc_thk_mask_update:' &
             //         end_of_line &
-            //'        OCEAN_CONNECTIVITY must be either 0 or 1!'
+            //'        OCEAN_CONNECTIVITY must be either 0, 1, or 2!'
    call error(errormsg)
 #endif
+
+!-------- Fractional ice cover --------
+
+do i=0, IMAX
+do j=0, JMAX
+
+   if (mask(j,i)==0) then
+      sftgif(j,i) = 1.0_dp   ! grounded or floating ice
+      sftgrf(j,i) = 1.0_dp   ! grounded ice
+      sftflf(j,i) = 0.0_dp   ! floating ice
+   else if (mask(j,i)==3) then
+      sftgif(j,i) = 1.0_dp   ! grounded or floating ice
+      sftgrf(j,i) = 0.0_dp   ! grounded ice
+      sftflf(j,i) = 1.0_dp   ! floating ice
+   else
+      sftgif(j,i) = 0.0_dp   ! grounded or floating ice
+      sftgrf(j,i) = 0.0_dp   ! grounded ice
+      sftflf(j,i) = 0.0_dp   ! floating ice
+   end if
+
+end do
+end do
 
 !-------- Time derivatives --------
 
@@ -1558,14 +1582,32 @@ end subroutine limit_thickness_isolated_ice
 !-------------------------------------------------------------------------------
 !> Enforce connectivity of the ocean.
 !-------------------------------------------------------------------------------
-subroutine ocean_connect()
+subroutine ocean_connect(n_connectivity)
 
 implicit none
 
-integer(i4b)                           :: i, j, ij
+integer(i4b), intent(in) :: n_connectivity
+
+integer(i4b)               :: i, j, ij, n, ni, nj
+integer(i4b), dimension(8) :: di, dj
+
 integer(i4b), dimension(0:JMAX,0:IMAX) :: mask_connect
 integer(i4b), dimension(0:JMAX,0:IMAX) :: mask_connect_save, mask_connect_diff
 logical                                :: flag_change
+
+!-------- Define connectivity --------
+
+if (n_connectivity==4) then  ! 4-connectivity (via edges only)
+   di = [ 1, -1,  0,  0,  9999,  9999,  9999,  9999 ]
+   dj = [ 0,  0,  1, -1,  9999,  9999,  9999,  9999 ]
+else if (n_connectivity==8) then  ! 8-connectivity (via edges and corners)
+   di = [ 1, -1,  0,  0,  1, -1,  1, -1 ]
+   dj = [ 0,  0,  1, -1,  1,  1, -1, -1 ]
+else
+  errormsg = ' >>> ocean_connect: ' &
+                   // '''n_connectivity'' must be equal to either 4 or 8!'
+  call error(errormsg)
+end if
 
 !-------- Determine connected area allowed to be ocean --------
 
@@ -1596,14 +1638,13 @@ do while (flag_change)
       if (flag_inner_point(j,i)) then   ! inner point
 
          if (mask_connect_save(j,i) == 1) then
-            if (mask(j  ,i+1) >= 2) mask_connect(j  ,i+1) = 1
-            if (mask(j  ,i-1) >= 2) mask_connect(j  ,i-1) = 1
-            if (mask(j+1,i  ) >= 2) mask_connect(j+1,i  ) = 1
-            if (mask(j-1,i  ) >= 2) mask_connect(j-1,i  ) = 1
-            if (mask(j+1,i+1) >= 2) mask_connect(j+1,i+1) = 1
-            if (mask(j+1,i-1) >= 2) mask_connect(j+1,i-1) = 1
-            if (mask(j-1,i+1) >= 2) mask_connect(j-1,i+1) = 1
-            if (mask(j-1,i-1) >= 2) mask_connect(j-1,i-1) = 1
+
+            do n=1, n_connectivity
+               ni = i+di(n)
+               nj = j+dj(n)
+               if (mask(nj,ni) >= 2) mask_connect(nj,ni) = 1
+            end do
+
          end if
 
       end if
@@ -1641,7 +1682,7 @@ end subroutine ocean_connect
 !> Determination of the several components of the mass balance:
 !! Accumulation (precipitation), runoff, net SMB, calving, basal melt. 
 !-------------------------------------------------------------------------------
-subroutine account_mb_source(dtime)
+  subroutine account_mb_source(dtime)
 
   implicit none
 
@@ -1743,7 +1784,147 @@ subroutine account_mb_source(dtime)
   end do
   end do
 
-end subroutine account_mb_source
+  end subroutine account_mb_source
+
+!-------------------------------------------------------------------------------
+!> Applying the frontal melting rate (at grounded fronts).
+!-------------------------------------------------------------------------------
+  subroutine apply_frontal_melting_grounded(dtime)
+
+  implicit none
+
+  real(dp), intent(in) :: dtime
+
+  integer(i4b) :: i, j, ij
+  real(dp)     :: dtime_inv, H_inv
+
+  real(dp), dimension(0:JMAX,0:IMAX) :: H_submerged
+
+  dtime_inv = 1.0_dp/dtime
+
+!-------- Apply frontal melting --------
+
+  do ij=1, (IMAX+1)*(JMAX+1)
+
+     i = n2i(ij)   ! i=0...IMAX
+     j = n2j(ij)   ! j=0...JMAX
+
+     frontal_melting_apl(j,i) = frontal_melting(j,i)
+
+     H_submerged(j,i) = z_sl(j,i)-zb_new(j,i)
+                        ! submerged ice depth (if positive)
+
+     if ( flag_inner_point(j,i) &
+          .and. &
+          flag_grounded_front_b_1(j,i) &
+          .and. &
+          H_submerged(j,i) > 0.0_dp ) then
+                             ! inner point, marine-terminating grounded front
+
+!  ------ Update 'H_new' for frontal melting
+
+        H_new(j,i) = H_new(j,i) - dtime * frontal_melting(j,i)
+
+        if (H_new(j,i) < H_submerged(j,i)) then
+           frontal_melting_apl(j,i) &
+                = frontal_melting_apl(j,i) &
+                       - (H_submerged(j,i)-H_new(j,i))*dtime_inv
+           H_new(j,i) = H_submerged(j,i)
+        end if
+
+!  ------ Update 'zs_new'
+
+        zs_new(j,i) = zb_new(j,i) + H_new(j,i)
+
+!  ------ Update 'H_c_new', 'H_t_new', 'zm_new'
+
+        if (n_cts(j,i) == 1) then
+           if (H(j,i) > 0.0_dp) then
+              H_inv        = 1.0_dp/H(j,i)
+              H_c_new(j,i) = H_c(j,i) * H_new(j,i)*H_inv
+              H_t_new(j,i) = H_t(j,i) * H_new(j,i)*H_inv
+           else
+              H_c_new(j,i) = 0.99_dp * H_new(j,i)  ! this case should not occur,
+              H_t_new(j,i) = 0.01_dp * H_new(j,i)  ! just for safety
+           end if
+           zm_new(j,i) = zb_new(j,i)+H_t_new(j,i)
+        else
+           H_c_new(j,i) = H_new(j,i)
+           H_t_new(j,i) = 0.0_dp
+           zm_new(j,i)  = zb_new(j,i)
+        end if
+
+!  ------ Update time derivatives
+
+        dzs_dtau(j,i)  = (zs_new(j,i)-zs(j,i))*dtime_inv
+        dzb_dtau(j,i)  = (zb_new(j,i)-zb(j,i))*dtime_inv
+        dzm_dtau(j,i)  = dH_t_dtau(j,i)+dzb_dtau(j,i)
+        dH_dtau(j,i)   = (H_new(j,i)-H(j,i))*dtime_inv
+        dH_c_dtau(j,i) = dzs_dtau(j,i)-dzm_dtau(j,i)
+
+     end if
+
+  end do
+
+  end subroutine apply_frontal_melting_grounded
+
+!-------------------------------------------------------------------------------
+!> Applying the killing of detached icebergs (floating ice), interpreted as
+!! unresolved calving events to be corrected.
+!-------------------------------------------------------------------------------
+  subroutine apply_iceberg_kill(dtime)
+
+  implicit none
+
+  real(dp), intent(in) :: dtime
+
+  integer(i4b) :: i, j, ij
+  real(dp)     :: dtime_inv
+
+  dtime_inv = 1.0_dp/dtime
+
+!-------- Apply iceberg kill --------
+
+  do ij=1, (IMAX+1)*(JMAX+1)
+
+     i = n2i(ij)   ! i=0...IMAX
+     j = n2j(ij)   ! j=0...JMAX
+
+     if (flag_iceberg(j,i)) then
+
+!  ------ Update 'H_new' for iceberg kill
+
+        calving_apl(j,i) = calving_apl(j,i) + H_new(j,i)*dtime_inv
+
+        H_new(j,i) = 0.0_dp
+
+!  ------ Update 'mask', 'zs_new', 'zb_new'
+
+        mask(j,i) = 2   ! change floating ice to ocean
+
+        zs_new(j,i) = z_sl(j,i)
+        zb_new(j,i) = z_sl(j,i)
+
+!  ------ Update 'H_c_new', 'H_t_new', 'zm_new'
+
+        H_c_new(j,i) = 0.0_dp
+        H_t_new(j,i) = 0.0_dp
+
+        zm_new(j,i) = z_sl(j,i)
+
+!  ------ Update time derivatives
+
+        dzs_dtau(j,i)  = (zs_new(j,i)-zs(j,i))*dtime_inv
+        dzb_dtau(j,i)  = (zb_new(j,i)-zb(j,i))*dtime_inv
+        dzm_dtau(j,i)  = dH_t_dtau(j,i)+dzb_dtau(j,i)
+        dH_dtau(j,i)   = (H_new(j,i)-H(j,i))*dtime_inv
+        dH_c_dtau(j,i) = dzs_dtau(j,i)-dzm_dtau(j,i)
+
+     end if
+
+  end do
+
+  end subroutine apply_iceberg_kill
 
 !-------------------------------------------------------------------------------
 

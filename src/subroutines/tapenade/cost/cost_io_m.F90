@@ -102,11 +102,11 @@ subroutine read_cost_data()
 
 #if (defined(BEDMACHINE_COST) || defined(AGE_COST))
 #if (IMAX==168)
-    filename = 'bm5_data_10kms'//trim(filename_extension)
+    filename = 'bm7_data_10kms'//trim(filename_extension)
 #elif (IMAX==42)
-    filename = 'bm5_data_40kms'//trim(filename_extension)
+    filename = 'bm7_data_40kms'//trim(filename_extension)
 #elif (IMAX==105)
-    filename = 'bm5_data_16kms'//trim(filename_extension)
+    filename = 'bm7_data_16kms'//trim(filename_extension)
 #else
     errormsg = ' >>> '//trim(thisroutine)//': Error when looking for a' &
     //               end_of_line &
@@ -146,11 +146,11 @@ subroutine read_cost_data()
 
 #if (defined(FAKE_BEDMACHINE_COST) || defined(FAKE_AGE_COST))
 #if (IMAX==168)
-    filename = 'fake_bm5_data_10kms'//trim(filename_extension)
+    filename = 'fake_bm7_data_10kms'//trim(filename_extension)
 #elif (IMAX==42)
-    filename = 'fake_bm5_data_40kms'//trim(filename_extension)
+    filename = 'fake_bm7_data_40kms'//trim(filename_extension)
 #elif (IMAX==105)
-    filename = 'fake_bm5_data_16kms'//trim(filename_extension)
+    filename = 'fake_bm7_data_16kms'//trim(filename_extension)
 #else
     errormsg = ' >>> '//trim(thisroutine)//': Error when looking for a' &
     //               end_of_line &
@@ -190,11 +190,11 @@ subroutine read_cost_data()
 
 #if (defined(BEDMACHINE_COST) || defined(ZS_COST) || defined(ZL_COST) || defined(SURFVEL_COST))
 #if (IMAX==168)
-    filename = 'bm5_data_10kms'//trim(filename_extension)
+    filename = 'bm7_data_10kms'//trim(filename_extension)
 #elif (IMAX==42)
-    filename = 'bm5_data_40kms'//trim(filename_extension)
+    filename = 'bm7_data_40kms'//trim(filename_extension)
 #elif (IMAX==105)
-    filename = 'bm5_data_16kms'//trim(filename_extension)
+    filename = 'bm7_data_16kms'//trim(filename_extension)
 #else
     errormsg = ' >>> '//trim(thisroutine)//': Error when looking for a' &
     //               end_of_line &
@@ -234,11 +234,11 @@ subroutine read_cost_data()
 
 #if (defined(FAKE_BEDMACHINE_COST) || defined(FAKE_ZS_COST) || defined(FAKE_ZL_COST) || defined(FAKE_SURFVEL_COST))
 #if (IMAX==168)
-    filename = 'fake_bm5_data_10kms'//trim(filename_extension)
+    filename = 'fake_bm7_data_10kms'//trim(filename_extension)
 #elif (IMAX==42)
-    filename = 'fake_bm5_data_40kms'//trim(filename_extension)
+    filename = 'fake_bm7_data_40kms'//trim(filename_extension)
 #elif (IMAX==105)
-    filename = 'fake_bm5_data_16kms'//trim(filename_extension)
+    filename = 'fake_bm7_data_16kms'//trim(filename_extension)
 #else
     errormsg = ' >>> '//trim(thisroutine)//': Error when looking for a' &
     //               end_of_line &
@@ -278,11 +278,11 @@ subroutine read_cost_data()
 
 #if (defined(ZL_COST))
 #if (IMAX==168)
-    filename = 'bm5_data_10kms'//trim(filename_extension)
+    filename = 'bm7_data_10kms'//trim(filename_extension)
 #elif (IMAX==42)
-    filename = 'bm5_data_40kms'//trim(filename_extension)
+    filename = 'bm7_data_40kms'//trim(filename_extension)
 #elif (IMAX==105)
-    filename = 'bm5_data_16kms'//trim(filename_extension)
+    filename = 'bm7_data_16kms'//trim(filename_extension)
 #else
     errormsg = ' >>> '//trim(thisroutine)//': Error when looking for a' &
     //               end_of_line &
@@ -322,11 +322,11 @@ subroutine read_cost_data()
 
 #if (defined(FAKE_ZL_COST))
 #if (IMAX==168)
-    filename = 'fake_bm5_data_10kms'//trim(filename_extension)
+    filename = 'fake_bm7_data_10kms'//trim(filename_extension)
 #elif (IMAX==42)
-    filename = 'fake_bm5_data_40kms'//trim(filename_extension)
+    filename = 'fake_bm7_data_40kms'//trim(filename_extension)
 #elif (IMAX==105)
-    filename = 'fake_bm5_data_16kms'//trim(filename_extension)
+    filename = 'fake_bm7_data_16kms'//trim(filename_extension)
 #else
     errormsg = ' >>> '//trim(thisroutine)//': Error when looking for a' &
     //               end_of_line &
@@ -638,11 +638,11 @@ subroutine read_cost_data()
 
 #if defined(V_COST)
 #if (IMAX==168)
-    filename = 'bm5_data_10kms'//trim(filename_extension)
+    filename = 'bm7_data_10kms'//trim(filename_extension)
 #elif (IMAX==42)
-    filename = 'bm5_data_40kms'//trim(filename_extension)
+    filename = 'bm7_data_40kms'//trim(filename_extension)
 #elif (IMAX==105)
-    filename = 'bm5_data_16kms'//trim(filename_extension)
+    filename = 'bm7_data_16kms'//trim(filename_extension)
 #else
     errormsg = ' >>> '//trim(thisroutine)//': Error when looking for a' &
     //               end_of_line &

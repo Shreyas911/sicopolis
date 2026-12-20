@@ -65,7 +65,7 @@ subroutine sico_init(dtime, dtime_temp, dtime_wss, dtime_out, dtime_ser, &
   use calc_vxy_m
   use calc_vz_m
   use calc_dxyz_m
-  use calc_temp_melt_bas_m
+  use calc_temp_aux_m
 
   use output_m
 
@@ -99,16 +99,21 @@ logical            :: flag_init_output, flag_3d_output
 real(dp), dimension(0:JMAX,0:IMAX) :: field2d_aux
 
 integer(i4b) :: n_slide_regions
-#if (!defined(N_SLIDE_REGIONS) || N_SLIDE_REGIONS<=1)
+#if (!defined(N_SLIDE_REGIONS) || N_SLIDE_REGIONS<=1 || SLIDE_LAW==0)
 real(dp) :: p_weert_aux(1)
 real(dp) :: q_weert_aux(1)
 real(dp) :: c_slide_aux(1)
 real(dp) :: gamma_slide_aux(1)
-#else
+#elif (N_SLIDE_REGIONS<9999)
 real(dp) :: p_weert_aux(N_SLIDE_REGIONS)
 real(dp) :: q_weert_aux(N_SLIDE_REGIONS)
 real(dp) :: c_slide_aux(N_SLIDE_REGIONS)
 real(dp) :: gamma_slide_aux(N_SLIDE_REGIONS)
+#else
+real(dp) :: p_weert_aux(1)
+real(dp) :: q_weert_aux(1)
+real(dp) :: c_slide_aux(1)
+real(dp) :: gamma_slide_aux(1)
 #endif
 
 character(len=64), parameter :: fmt1 = '(a)', &
@@ -211,6 +216,9 @@ year2sec = 3.1556925445e+07_dp
 #endif
 
 sec2year = 1.0_dp/year2sec
+
+day2sec = 86400.0_dp
+sec2day = 1.0_dp/day2sec
 
 #if (defined(PARAM_RHO))
 RHO = real(PARAM_RHO,dp)
@@ -1132,6 +1140,19 @@ write(10, fmt=trim(fmt2)) 'FIN_VISC = ', FIN_VISC
 #if (FIN_VISC==2)
 write(10, fmt=trim(fmt3)) 'SIGMA_RES =', SIGMA_RES
 #endif
+#elif (FLOW_LAW==4)
+#if (defined(SM_COEFF0))
+write(10, fmt=trim(fmt3)) 'SM_COEFF0 =', SM_COEFF0
+#endif
+#if (defined(SM_COEFF1))
+write(10, fmt=trim(fmt3)) 'SM_COEFF1 =', SM_COEFF1
+#endif
+#if (defined(SM_COEFF2))
+write(10, fmt=trim(fmt3)) 'SM_COEFF2 =', SM_COEFF2
+#endif
+#endif
+#if (defined(D_E_MIN))
+write(10, fmt=trim(fmt3)) 'D_E_MIN =', D_E_MIN
 #endif
 write(10, fmt=trim(fmt1)) ' '
 
@@ -1289,6 +1310,11 @@ write(10, fmt=trim(fmt3)) 'ELA     =', ELA
 #endif
 write(10, fmt=trim(fmt1)) ' '
 
+#if (defined(FRONTAL_MELTING))
+write(10, fmt=trim(fmt2)) 'FRONTAL_MELTING = ', FRONTAL_MELTING
+write(10, fmt=trim(fmt1)) ' '
+#endif
+
 write(10, fmt=trim(fmt2)) 'SEA_LEVEL = ', SEA_LEVEL
 #if (SEA_LEVEL==1)
 write(10, fmt=trim(fmt3)) 'Z_SL0 =', Z_SL0
@@ -1300,8 +1326,9 @@ write(10, fmt=trim(fmt1)) ' '
 #if (defined(BASAL_HYDROLOGY))
 write(10, fmt=trim(fmt2)) 'BASAL_HYDROLOGY = ', BASAL_HYDROLOGY
 #if (BASAL_HYDROLOGY==1 && defined(MELT_DRAIN))
-write(10, fmt=trim(fmt2)) 'MELT_DRAIN = ', MELT_DRAIN
+write(10, fmt=trim(fmt3)) 'MELT_DRAIN =', real(MELT_DRAIN,dp)
 #endif
+write(10, fmt=trim(fmt1)) ' '
 #endif
 
 write(10, fmt=trim(fmt2)) 'SLIDE_LAW = ', SLIDE_LAW
@@ -1310,21 +1337,26 @@ write(10, fmt=trim(fmt2)) 'SLIDE_LAW = ', SLIDE_LAW
 
 #if (defined(N_SLIDE_REGIONS))
 write(10, fmt=trim(fmt2)) 'N_SLIDE_REGIONS = ', N_SLIDE_REGIONS
-#if (N_SLIDE_REGIONS>1)
+#if (N_SLIDE_REGIONS>1 && N_SLIDE_REGIONS<9999)
 write(10, fmt=trim(fmt1)) 'SLIDE_REGIONS_FILE = '//SLIDE_REGIONS_FILE
 #endif
 #endif
 
 #if (!defined(N_SLIDE_REGIONS) || N_SLIDE_REGIONS<=1)
 n_slide_regions = 1
-#else
+#elif (N_SLIDE_REGIONS<9999)
 n_slide_regions = N_SLIDE_REGIONS
+#else
+n_slide_regions = 1
 #endif
 
 #if (defined(BASAL_WATER_PRESSURE))
 write(10, fmt=trim(fmt2)) 'BASAL_WATER_PRESSURE = ', BASAL_WATER_PRESSURE
 #endif
 
+#if (N_SLIDE_REGIONS>=9999)
+c_slide_aux = r_no_value_pos_1   ! dummy value
+#else
 #if (defined(C_SLIDE_DIMLESS))
 c_slide_aux = C_SLIDE_DIMLESS
 #elif (defined(C_SLIDE))
@@ -1335,9 +1367,25 @@ errormsg = ' >>> sico_init: Either ''C_SLIDE_DIMLESS'' or ''C_SLIDE'' ' &
          //'                must be defined in the run-specs header!'
 call error(errormsg)
 #endif
+#endif
+
 gamma_slide_aux = GAMMA_SLIDE
 p_weert_aux = real(P_WEERT,dp)
 q_weert_aux = real(Q_WEERT,dp)
+
+#if (N_SLIDE_REGIONS>=9999)
+
+#if (defined(C_SLIDE_DIMLESS_FILE))
+write(10, fmt=trim(fmt1)) 'C_SLIDE_DIMLESS_FILE = ' &
+                          // trim(C_SLIDE_DIMLESS_FILE)
+#else
+errormsg = ' >>> sico_init: ''C_SLIDE_DIMLESS_FILE'' ' &
+         //                 end_of_line &
+         //'                must be defined in the run-specs header!'
+call error(errormsg)
+#endif
+
+#else
 
 #if (defined(C_SLIDE_DIMLESS))
 write(10, fmt=trim(fmt3)) 'C_SLIDE_DIMLESS =', c_slide_aux(1)
@@ -1355,22 +1403,24 @@ end do
 #endif
 #endif
 
+#endif
+
 write(10, fmt=trim(fmt3)) 'GAMMA_SLIDE =', gamma_slide_aux(1)
-#if (N_SLIDE_REGIONS>1)
+#if (N_SLIDE_REGIONS>1 && N_SLIDE_REGIONS<9999)
 do n=2, n_slide_regions
    write(10, fmt=trim(fmt3)) '             ', gamma_slide_aux(n)
 end do
 #endif
 
 write(10, fmt=trim(fmt3)) 'P_WEERT =', p_weert_aux(1)
-#if (N_SLIDE_REGIONS>1)
+#if (N_SLIDE_REGIONS>1 && N_SLIDE_REGIONS<9999)
 do n=2, n_slide_regions
    write(10, fmt=trim(fmt3)) '         ', p_weert_aux(n)
 end do
 #endif
 
 write(10, fmt=trim(fmt3)) 'Q_WEERT =', q_weert_aux(1)
-#if (N_SLIDE_REGIONS>1)
+#if (N_SLIDE_REGIONS>1 && N_SLIDE_REGIONS<9999)
 do n=2, n_slide_regions
    write(10, fmt=trim(fmt3)) '         ', q_weert_aux(n)
 end do
@@ -1565,7 +1615,7 @@ time = time_init
 
 !-------- Read file defining the regions for the sliding laws --------
 
-#if (!defined(N_SLIDE_REGIONS) || N_SLIDE_REGIONS<=1)
+#if (!defined(N_SLIDE_REGIONS) || N_SLIDE_REGIONS<=1 || N_SLIDE_REGIONS>=9999)
 
 n_slide_region = 1
 
@@ -1905,9 +1955,18 @@ end do
 
 #endif
 
-!-------- Initial velocities --------
+!-------- Auxiliary temperature quantities --------
 
 call calc_temp_melt()
+
+#if (!(ANF_DAT==3) || defined(LEGACY_RESTART))
+call calc_temp_bas()
+call calc_temp_bas_grad(dzeta_c, dzeta_t)
+call calc_temp_mean(dzeta_c, dzeta_t)
+#endif
+
+!-------- Initial velocities --------
+
 call flag_update_gf_gl_cf()
 call calc_vxy_b_init()
 call calc_dzs_dxy_aux(dxi, deta)
@@ -1938,6 +1997,8 @@ call calc_vz_static()
 errormsg = ' >>> sico_init: DYNAMICS must be between 0 and 3!'
 call error(errormsg)
 #endif
+
+call calc_q_gl(dxi, deta)
 
 #endif /* (!(ANF_DAT==3) || defined(LEGACY_RESTART)) */
 
@@ -2284,6 +2345,32 @@ end do
 
 mask_old = mask
 
+!-------- Fractional ice cover --------
+
+sftgif = 0.0_dp
+
+do i=0, IMAX
+do j=0, JMAX
+   if ( (mask(j,i)==0).or.(mask(j,i)==3) ) sftgif(j,i) = 1.0_dp
+end do
+end do
+
+sftgrf = 0.0_dp
+
+do i=0, IMAX
+do j=0, JMAX
+   if (mask(j,i)==0) sftgrf(j,i) = 1.0_dp
+end do
+end do
+
+sftflf = 0.0_dp
+
+do i=0, IMAX
+do j=0, JMAX
+   if (mask(j,i)==3) sftflf(j,i) = 1.0_dp
+end do
+end do
+
 !-------- Geographic coordinates, metric tensor,
 !                                 gradients of the topography --------
 
@@ -2428,6 +2515,44 @@ errormsg = ' >>> topography3: GRID==2 not allowed for this application!'
 call error(errormsg)
 
 #endif
+
+!-------- Fractional ice cover (if undefined) --------
+
+if (sftgif(0,0) < -eps) then   ! 'sftgif' undefined
+
+   sftgif = 0.0_dp
+
+   do i=0, IMAX
+   do j=0, JMAX
+      if ( (mask(j,i)==0).or.(mask(j,i)==3) ) sftgif(j,i) = 1.0_dp
+   end do
+   end do
+
+end if
+
+if (sftgrf(0,0) < -eps) then   ! 'sftgrf' undefined
+
+   sftgrf = 0.0_dp
+
+   do i=0, IMAX
+   do j=0, JMAX
+      if (mask(j,i)==0) sftgrf(j,i) = 1.0_dp
+   end do
+   end do
+
+end if
+
+if (sftflf(0,0) < -eps) then   ! 'sftflf' undefined
+
+   sftflf = 0.0_dp
+
+   do i=0, IMAX
+   do j=0, JMAX
+      if (mask(j,i)==3) sftflf(j,i) = 1.0_dp
+   end do
+   end do
+
+end if
 
 !-------- Geographic coordinates, metric tensor,
 !                                 gradients of the topography --------

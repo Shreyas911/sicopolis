@@ -4,7 +4,7 @@
 
 !-------- Basic settings --------
 
-#define RUN_SPECS_HEADER_LAST_CHANGED '2025-06-29'
+#define RUN_SPECS_HEADER_LAST_CHANGED '2026-07-01'
 !                      Date of last change
 
 !-------- Domain --------
@@ -417,6 +417,18 @@
 !                         for the regularized Nye-Glen flow law
 !                         (in Pa; only for FLOW_LAW==1 and FIN_VISC==2)
 
+#define SM_COEFF0 0.3862d0
+#define SM_COEFF1 0.3704d0
+#define SM_COEFF2 0.0343d0
+!                         Coefficients for the Smith-Morland flow law
+!                         (dimensionless, only for FLOW_LAW==4)
+
+#define D_E_MIN 0.0d0
+!                         Minimum value for the effective strain rate (in a-1)
+!                         for flow-law regularization
+!                         (alternative to FIN_VISC=2/SIGMA_RES,
+!                          affects only non-SIA dynamics).
+
 #define FRAC_DUST 0.02d0
 !                         Average volume fraction of dust in the ice.
 !			  Should be within the range 0 <= FRAC_DUST <= 0.56.
@@ -615,7 +627,10 @@
 
 #define OCEAN_CONNECTIVITY 0
 !                         0 : Ocean connectivity not enforced.
-!                         1 : Ocean connectivity enforced.
+!                         1 : Ocean connectivity enforced by 8-connectivity
+!                             (via cell edges and corners).
+!                         2 : Ocean connectivity enforced by 4-connectivity
+!                             (via cell edges only).
 
 #define H_ISOL_MAX 1000.0d0
 !                         Maximum thickness of isolated ice points (in m)
@@ -732,9 +747,9 @@
 !                       present mean-annual air temperature (in C/m)
 !                       (for TSURFACE==1, 2, 3, 4, 5)
 
-#define INSOL_MA_90N_FILE 'mars_laskar_const.dat'
-!                       Name of the file containing the mean-annual north-polar
-!                       insolation (for TSURFACE==5, 6)
+#define ORBITAL_PARAMETER_FILE 'mars_laskar_const.dat'
+!                       Name of the file containing the orbital parameters
+!                       (for TSURFACE==5, 6)
 
 #define ALBEDO 0.3d0
 !                       Albedo of the residual cap (only for TSURFACE==4, 5, 6)
@@ -832,10 +847,13 @@
 !                           computed by flux routing scheme
 
 #define MELT_DRAIN 0
-!                       Input for water film under grounded ice
-!                       (only for BASAL_HYDROLOGY==1):
-!                       0 : Basal meltwater only
-!                       1 : Basal meltwater plus surface runoff
+!                       Fraction of surface meltwater that drains to the base
+!                       and contributes to the water film under grounded ice
+!                       (real number between 0.0d0 and 1.0d0 or integer 0/1,
+!                       only for BASAL_HYDROLOGY==1).
+!                       If 0, only basal meltwater contributes.
+!                       If 1, basal meltwater plus 100% of surface meltwater
+!                       contribute.
 
 !-------- Basal sliding --------
 
@@ -844,11 +862,14 @@
 !                       1 : Weertman-Budd sliding law (v_b ~ tau_b^p/N_b^q)
 
 #define N_SLIDE_REGIONS 1
-!                       Number of regions with different sliding laws
+!                       Number of regions with different sliding laws.
+!                       If set to 9999, the dimensionless sliding coefficient
+!                       will be read as a 2D array from the file
+!                       'C_SLIDE_DIMLESS_FILE'.
 
 #define SLIDE_REGIONS_FILE 'none'
 !                       File defining the regions for the sliding laws
-!                       (only for N_SLIDE_REGIONS > 1)
+!                       (only for 1 < N_SLIDE_REGIONS < 9999)
 
 #define BASAL_WATER_PRESSURE 0
 !                       Basal water pressure:
@@ -858,7 +879,8 @@
 
 #define C_SLIDE_DIMLESS 0.0d0
 !                       Sliding coefficient (dimensionless)
-!                       (N_SLIDE_REGIONS separate values).
+!                       (N_SLIDE_REGIONS separate values,
+!                        only for N_SLIDE_REGIONS < 9999).
 
 !                       [If needed, the underlying scaling can be defined by the
 !                       parameters TAU_BAS_SCALE, N_BAS_SCALE and V_BAS_SCALE
@@ -866,6 +888,10 @@
 !                       and sliding velocity (m/a), respectively.
 !                       However, if they are undefined, default values
 !                       for the scaling are used, which are usually fine.]
+
+#define C_SLIDE_DIMLESS_FILE 'none'
+!                       File containing the dimensionless sliding coefficient
+!                       as a 2D array (only for N_SLIDE_REGIONS==9999)
 
 #define C_SLIDE_FILTER_WIDTH 0.0d0
 !                       Filtering width (spatial smoothing by Gaussian filter)

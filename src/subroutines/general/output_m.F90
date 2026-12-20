@@ -112,7 +112,10 @@ real(dp), dimension(0:JMAX,0:IMAX), save :: accum_sum         = 0.0_dp, &
                                             Q_b_apl_sum       = 0.0_dp, &
                                             calving_sum       = 0.0_dp, &
                                             calving_apl_sum   = 0.0_dp, &
-#if (DISC>0)   /* Ice discharge parameterisation */
+                                            frontal_melting_sum     = 0.0_dp, &
+                                            frontal_melting_apl_sum = 0.0_dp, &
+                                            q_gl_g_sum        = 0.0_dp, &
+#if (DISC>0)   /* Ice discharge parameterization */
                                             dis_perp_sum      = 0.0_dp, &
 #endif
                                             q_geo_sum         = 0.0_dp, &
@@ -125,8 +128,7 @@ real(dp), dimension(0:JMAX,0:IMAX), save :: accum_sum         = 0.0_dp, &
                                             dzl_dtau_sum      = 0.0_dp, &
                                             dH_c_dtau_sum     = 0.0_dp, &
                                             dH_t_dtau_sum     = 0.0_dp, &
-                                            dH_dtau_sum       = 0.0_dp, &
-                                            q_gl_g_sum        = 0.0_dp
+                                            dH_dtau_sum       = 0.0_dp
 
 #if (defined(CLIMATOLOGY_EXTRACTION_HACK))
     !%% Climatology extraction hack (must not be used routinely)!
@@ -149,7 +151,10 @@ real(dp), dimension(0:JMAX,0:IMAX) :: accum_flx         , &
                                       Q_b_apl_flx       , &
                                       calving_flx       , &
                                       calving_apl_flx   , &
-#if (DISC>0)   /* Ice discharge parameterisation */
+                                      frontal_melting_flx     , &
+                                      frontal_melting_apl_flx , &
+                                      q_gl_g_flx        , &
+#if (DISC>0)   /* Ice discharge parameterization */
                                       dis_perp_flx      , &
 #endif
                                       q_geo_flx         , &
@@ -162,8 +167,7 @@ real(dp), dimension(0:JMAX,0:IMAX) :: accum_flx         , &
                                       dzl_dtau_flx      , &
                                       dH_c_dtau_flx     , &
                                       dH_t_dtau_flx     , &
-                                      dH_dtau_flx       , &
-                                      q_gl_g_flx
+                                      dH_dtau_flx
 
 #if (defined(CLIMATOLOGY_EXTRACTION_HACK))
     !%% Climatology extraction hack (must not be used routinely)!
@@ -201,6 +205,7 @@ real(sp) :: H_R_conv
 real(sp), dimension(0:IMAX,0:JMAX) :: lambda_conv, phi_conv, &
             lond_conv, latd_conv, &
             cell_area_conv, &
+            sftgif_conv, sftgrf_conv, sftflf_conv, &
             temp_maat_conv, temp_s_conv, accum_conv, &
             snowfall_conv, rainfall_conv, pdd_conv, &
             as_perp_conv, as_perp_apl_conv, smb_corr_conv, &
@@ -208,6 +213,8 @@ real(sp), dimension(0:IMAX,0:JMAX) :: lambda_conv, phi_conv, &
             z_sl_conv, &
             Q_b_tot_conv, Q_b_apl_conv, &
             calving_conv, calving_apl_conv, &
+            frontal_melting_conv, frontal_melting_apl_conv, &
+            q_gl_g_conv, &
             q_geo_conv, &
             zs_conv, zm_conv, zb_conv, zl_conv, zl0_conv, wss_conv, &
             H_cold_conv, H_temp_conv, H_conv, &
@@ -221,10 +228,9 @@ real(sp), dimension(0:IMAX,0:JMAX) :: lambda_conv, phi_conv, &
             vx_s_g_conv, vy_s_g_conv, vz_s_conv, vh_s_conv, &
             vx_m_g_conv, vy_m_g_conv,            vh_m_conv, &
             c_slide_conv, &
-            temp_b_conv, temph_b_conv, &
+            temp_b_conv, temph_b_conv, dtemp_dz_b_conv, temp_mean_conv, &
             tau_dr_conv, tau_b_conv, &
             p_b_w_conv, q_w_conv, q_w_x_conv, q_w_y_conv, H_w_conv, &
-            q_gl_g_conv, &
             cst_dist_conv, cos_grad_tc_conv, dis_perp_conv, &
             ratio_sl_sia_x_conv, ratio_sl_sia_y_conv, ratio_sl_sia_conv, &
             vis_ave_g_conv, vis_int_g_conv
@@ -827,6 +833,90 @@ call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)), &
 call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping'), &
             thisroutine )
 
+!    ---- sftgif
+
+call check( nf90_inq_dimid(ncid, trim(coord_id(1)), nc2d(1)), &
+            thisroutine )
+call check( nf90_inq_dimid(ncid, trim(coord_id(2)), nc2d(2)), &
+            thisroutine )
+
+#if (NETCDF4_ENABLED==1)
+call check( nf90_def_var(ncid, 'sftgif', NF90_FLOAT, nc2d, ncv, &
+            deflate_level=n_deflate_level, shuffle=flag_shuffle), &
+            thisroutine )
+#else
+call check( nf90_def_var(ncid, 'sftgif', NF90_FLOAT, nc2d, ncv), &
+            thisroutine )
+#endif
+
+buffer = '1'
+call check( nf90_put_att(ncid, ncv, 'units', trim(buffer)), &
+            thisroutine )
+buffer = 'ice_area_fraction'
+call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)), &
+            thisroutine )
+buffer = 'Ice (grounded or floating) area fraction'
+call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)), &
+            thisroutine )
+call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping'), &
+            thisroutine )
+
+!    ---- sftgrf
+
+call check( nf90_inq_dimid(ncid, trim(coord_id(1)), nc2d(1)), &
+            thisroutine )
+call check( nf90_inq_dimid(ncid, trim(coord_id(2)), nc2d(2)), &
+            thisroutine )
+
+#if (NETCDF4_ENABLED==1)
+call check( nf90_def_var(ncid, 'sftgrf', NF90_FLOAT, nc2d, ncv, &
+            deflate_level=n_deflate_level, shuffle=flag_shuffle), &
+            thisroutine )
+#else
+call check( nf90_def_var(ncid, 'sftgrf', NF90_FLOAT, nc2d, ncv), &
+            thisroutine )
+#endif
+
+buffer = '1'
+call check( nf90_put_att(ncid, ncv, 'units', trim(buffer)), &
+            thisroutine )
+buffer = 'grounded_ice_area_fraction'
+call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)), &
+            thisroutine )
+buffer = 'Grounded ice area fraction'
+call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)), &
+            thisroutine )
+call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping'), &
+            thisroutine )
+
+!    ---- sftflf
+
+call check( nf90_inq_dimid(ncid, trim(coord_id(1)), nc2d(1)), &
+            thisroutine )
+call check( nf90_inq_dimid(ncid, trim(coord_id(2)), nc2d(2)), &
+            thisroutine )
+
+#if (NETCDF4_ENABLED==1)
+call check( nf90_def_var(ncid, 'sftflf', NF90_FLOAT, nc2d, ncv, &
+            deflate_level=n_deflate_level, shuffle=flag_shuffle), &
+            thisroutine )
+#else
+call check( nf90_def_var(ncid, 'sftflf', NF90_FLOAT, nc2d, ncv), &
+            thisroutine )
+#endif
+
+buffer = '1'
+call check( nf90_put_att(ncid, ncv, 'units', trim(buffer)), &
+            thisroutine )
+buffer = 'floating_ice_area_fraction'
+call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)), &
+            thisroutine )
+buffer = 'Floating ice area fraction'
+call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)), &
+            thisroutine )
+call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping'), &
+            thisroutine )
+
 !    ---- temp_maat
 
 call check( nf90_inq_dimid(ncid, trim(coord_id(1)), nc2d(1)), &
@@ -1303,7 +1393,91 @@ call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)), &
 call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping'), &
             thisroutine )
 
-#if (DISC>0)   /* Ice discharge parameterisation */
+!    ---- frontal_melting
+
+call check( nf90_inq_dimid(ncid, trim(coord_id(1)), nc2d(1)), &
+            thisroutine )
+call check( nf90_inq_dimid(ncid, trim(coord_id(2)), nc2d(2)), &
+            thisroutine )
+
+#if (NETCDF4_ENABLED==1)
+call check( nf90_def_var(ncid, 'frontal_melting', NF90_FLOAT, nc2d, ncv, &
+            deflate_level=n_deflate_level, shuffle=flag_shuffle), &
+            thisroutine )
+#else
+call check( nf90_def_var(ncid, 'frontal_melting', NF90_FLOAT, nc2d, ncv), &
+            thisroutine )
+#endif
+
+buffer = 'm a-1'
+call check( nf90_put_att(ncid, ncv, 'units', trim(buffer)), &
+            thisroutine )
+buffer = 'land_ice_volume_flux_due_to_frontal_melting'
+call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)), &
+            thisroutine )
+buffer = 'Frontal melting'
+call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)), &
+            thisroutine )
+call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping'), &
+            thisroutine )
+
+!    ---- frontal_melting_apl
+
+call check( nf90_inq_dimid(ncid, trim(coord_id(1)), nc2d(1)), &
+            thisroutine )
+call check( nf90_inq_dimid(ncid, trim(coord_id(2)), nc2d(2)), &
+            thisroutine )
+
+#if (NETCDF4_ENABLED==1)
+call check( nf90_def_var(ncid, 'frontal_melting_apl', NF90_FLOAT, nc2d, ncv, &
+            deflate_level=n_deflate_level, shuffle=flag_shuffle), &
+            thisroutine )
+#else
+call check( nf90_def_var(ncid, 'frontal_melting_apl', NF90_FLOAT, nc2d, ncv), &
+            thisroutine )
+#endif
+
+buffer = 'm a-1'
+call check( nf90_put_att(ncid, ncv, 'units', trim(buffer)), &
+            thisroutine )
+buffer = 'applied_land_ice_volume_flux_due_to_frontal_melting'
+call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)), &
+            thisroutine )
+buffer = 'Applied frontal melting'
+call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)), &
+            thisroutine )
+call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping'), &
+            thisroutine )
+
+!    ---- q_gl_g
+
+call check( nf90_inq_dimid(ncid, trim(coord_id(1)), nc2d(1)), &
+            thisroutine )
+call check( nf90_inq_dimid(ncid, trim(coord_id(2)), nc2d(2)), &
+            thisroutine )
+
+#if (NETCDF4_ENABLED==1)
+call check( nf90_def_var(ncid, 'q_gl_g', NF90_FLOAT, nc2d, ncv, &
+            deflate_level=n_deflate_level, shuffle=flag_shuffle), &
+            thisroutine )
+#else
+call check( nf90_def_var(ncid, 'q_gl_g', NF90_FLOAT, nc2d, ncv), &
+            thisroutine )
+#endif
+
+buffer = 'm a-1'
+call check( nf90_put_att(ncid, ncv, 'units', trim(buffer)), &
+            thisroutine )
+buffer = 'land_ice_volume_flux_across_grounding_line'
+call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)), &
+            thisroutine )
+buffer = 'Volume flux across the grounding line'
+call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)), &
+            thisroutine )
+call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping'), &
+            thisroutine )
+
+#if (DISC>0)   /* Ice discharge parameterization */
 
 !    ---- dis_perp
 
@@ -2778,6 +2952,62 @@ call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)), &
 call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping'), &
             thisroutine )
 
+!    ---- dtemp_dz_b
+
+call check( nf90_inq_dimid(ncid, trim(coord_id(1)), nc2d(1)), &
+            thisroutine )
+call check( nf90_inq_dimid(ncid, trim(coord_id(2)), nc2d(2)), &
+            thisroutine )
+
+#if (NETCDF4_ENABLED==1)
+call check( nf90_def_var(ncid, 'dtemp_dz_b', NF90_FLOAT, nc2d, ncv, &
+            deflate_level=n_deflate_level, shuffle=flag_shuffle), &
+            thisroutine )
+#else
+call check( nf90_def_var(ncid, 'dtemp_dz_b', NF90_FLOAT, nc2d, ncv), &
+            thisroutine )
+#endif
+
+buffer = 'degC m-1'
+call check( nf90_put_att(ncid, ncv, 'units', trim(buffer)), &
+            thisroutine )
+buffer = 'basal_temperature_vertical_gradient'
+call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)), &
+            thisroutine )
+buffer = 'Vertical temperature gradient at the ice base'
+call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)), &
+            thisroutine )
+call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping'), &
+            thisroutine )
+
+!    ---- temp_mean
+
+call check( nf90_inq_dimid(ncid, trim(coord_id(1)), nc2d(1)), &
+            thisroutine )
+call check( nf90_inq_dimid(ncid, trim(coord_id(2)), nc2d(2)), &
+            thisroutine )
+
+#if (NETCDF4_ENABLED==1)
+call check( nf90_def_var(ncid, 'temp_mean', NF90_FLOAT, nc2d, ncv, &
+            deflate_level=n_deflate_level, shuffle=flag_shuffle), &
+            thisroutine )
+#else
+call check( nf90_def_var(ncid, 'temp_mean', NF90_FLOAT, nc2d, ncv), &
+            thisroutine )
+#endif
+
+buffer = 'degC'
+call check( nf90_put_att(ncid, ncv, 'units', trim(buffer)), &
+            thisroutine )
+buffer = 'vertical_mean_temperature'
+call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)), &
+            thisroutine )
+buffer = 'Vertical mean (depth-averaged) temperature'
+call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)), &
+            thisroutine )
+call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping'), &
+            thisroutine )
+
 !    ---- tau_dr
 
 call check( nf90_inq_dimid(ncid, trim(coord_id(1)), nc2d(1)), &
@@ -2969,34 +3199,6 @@ buffer = 'water_column_thickness'
 call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)), &
             thisroutine )
 buffer = 'Thickness of the water column under the ice base'
-call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)), &
-            thisroutine )
-call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping'), &
-            thisroutine )
-
-!    ---- q_gl_g
-
-call check( nf90_inq_dimid(ncid, trim(coord_id(1)), nc2d(1)), &
-            thisroutine )
-call check( nf90_inq_dimid(ncid, trim(coord_id(2)), nc2d(2)), &
-            thisroutine )
-
-#if (NETCDF4_ENABLED==1)
-call check( nf90_def_var(ncid, 'q_gl_g', NF90_FLOAT, nc2d, ncv, &
-            deflate_level=n_deflate_level, shuffle=flag_shuffle), &
-            thisroutine )
-#else
-call check( nf90_def_var(ncid, 'q_gl_g', NF90_FLOAT, nc2d, ncv), &
-            thisroutine )
-#endif
-
-buffer = 'm2 a-1'
-call check( nf90_put_att(ncid, ncv, 'units', trim(buffer)), &
-            thisroutine )
-buffer = 'land_ice_volume_flux_across_gl'
-call check( nf90_put_att(ncid, ncv, 'standard_name', trim(buffer)), &
-            thisroutine )
-buffer = 'Horizontal volume flux across the grounding line'
 call check( nf90_put_att(ncid, ncv, 'long_name', trim(buffer)), &
             thisroutine )
 call check( nf90_put_att(ncid, ncv, 'grid_mapping', 'mapping'), &
@@ -4115,7 +4317,11 @@ end if   ! (.not.flag_compute_flux_vars_only)
 
 if (.not.flag_compute_flux_vars_only) then
 
+#if (defined(NMARS) || defined(SMARS))   /* Martian ice sheet */
+rhosw_rho_ratio = 0.0_dp   ! dummy value
+#else   /* terrestrial ice sheet */
 rhosw_rho_ratio = RHO_SW/RHO
+#endif
 
 V_grounded = 0.0_dp
 V_floating = 0.0_dp
@@ -4126,18 +4332,24 @@ A_floating = 0.0_dp
 do i=0, IMAX
 do j=0, JMAX
 
-   if (mask(j,i)==0) then   ! grounded ice
+   if (sftgrf(j,i) > eps_dp) then   ! grounded ice (at least partly)
 
-      V_grounded = V_grounded + H(j,i)*cell_area(j,i)
-      A_grounded = A_grounded + cell_area(j,i)
+      V_grounded = V_grounded + (H(j,i)*cell_area(j,i))*sftgrf(j,i)
+      A_grounded = A_grounded + cell_area(j,i)*sftgrf(j,i)
+
+#if (!defined(NMARS) && !defined(SMARS))   /* terrestrial ice sheet */
       V_gr_redu  = V_gr_redu &
-                   + rhosw_rho_ratio  &
-                        *max((z_sl(j,i)-zl(j,i)),0.0_dp)*cell_area(j,i)
+                   + (rhosw_rho_ratio  &
+                        *max((z_sl(j,i)-zl(j,i)),0.0_dp)*cell_area(j,i)) &
+                        *sftgrf(j,i)
+#endif
 
-   else if (mask(j,i)==3) then   ! floating ice
+   end if
 
-      V_floating = V_floating + H(j,i)*cell_area(j,i)
-      A_floating = A_floating + cell_area(j,i)
+   if (sftflf(j,i) > eps_dp) then   ! floating ice (at least partly)
+
+      V_floating = V_floating + (H(j,i)*cell_area(j,i))*sftflf(j,i)
+      A_floating = A_floating + cell_area(j,i)*sftflf(j,i)
 
    end if
 
@@ -4167,7 +4379,10 @@ Q_b_tot_flx       = Q_b_tot
 Q_b_apl_flx       = Q_b_apl
 calving_flx       = calving
 calving_apl_flx   = calving_apl
-#if (DISC>0)   /* Ice discharge parameterisation */
+frontal_melting_flx     = frontal_melting
+frontal_melting_apl_flx = frontal_melting_apl
+q_gl_g_flx        = q_gl_g
+#if (DISC>0)   /* Ice discharge parameterization */
 dis_perp_flx      = dis_perp
 #endif
 q_geo_flx         = q_geo
@@ -4181,7 +4396,6 @@ dzl_dtau_flx      = dzl_dtau
 dH_c_dtau_flx     = dH_c_dtau
 dH_t_dtau_flx     = dH_t_dtau
 dH_dtau_flx       = dH_dtau
-q_gl_g_flx        = q_gl_g
 
 #if (defined(CLIMATOLOGY_EXTRACTION_HACK))
     !%% Climatology extraction hack (must not be used routinely)!
@@ -4209,7 +4423,10 @@ if ( .not.((OUTPUT==3).and.(flag_3d_output)) ) then
       Q_b_apl_sum       = 0.0_dp
       calving_sum       = 0.0_dp
       calving_apl_sum   = 0.0_dp
-#if (DISC>0)   /* Ice discharge parameterisation */
+      frontal_melting_sum     = 0.0_dp
+      frontal_melting_apl_sum = 0.0_dp
+      q_gl_g_sum        = 0.0_dp
+#if (DISC>0)   /* Ice discharge parameterization */
       dis_perp_sum      = 0.0_dp
 #endif
       q_geo_sum         = 0.0_dp
@@ -4223,7 +4440,6 @@ if ( .not.((OUTPUT==3).and.(flag_3d_output)) ) then
       dH_c_dtau_sum     = 0.0_dp
       dH_t_dtau_sum     = 0.0_dp
       dH_dtau_sum       = 0.0_dp
-      q_gl_g_sum        = 0.0_dp
 
 #if (defined(CLIMATOLOGY_EXTRACTION_HACK))
     !%% Climatology extraction hack (must not be used routinely)!
@@ -4248,7 +4464,10 @@ if ( .not.((OUTPUT==3).and.(flag_3d_output)) ) then
    Q_b_apl_sum       = Q_b_apl_sum       + Q_b_apl
    calving_sum       = calving_sum       + calving
    calving_apl_sum   = calving_apl_sum   + calving_apl
-#if (DISC>0)   /* Ice discharge parameterisation */
+   frontal_melting_sum     = frontal_melting_sum     + frontal_melting
+   frontal_melting_apl_sum = frontal_melting_apl_sum + frontal_melting_apl
+   q_gl_g_sum        = q_gl_g_sum        + q_gl_g
+#if (DISC>0)   /* Ice discharge parameterization */
    dis_perp_sum      = dis_perp_sum      +  dis_perp
 #endif
    q_geo_sum         = q_geo_sum         + q_geo
@@ -4262,7 +4481,6 @@ if ( .not.((OUTPUT==3).and.(flag_3d_output)) ) then
    dH_c_dtau_sum     = dH_c_dtau_sum     + dH_c_dtau
    dH_t_dtau_sum     = dH_t_dtau_sum     + dH_t_dtau
    dH_dtau_sum       = dH_dtau_sum       + dH_dtau
-   q_gl_g_sum        = q_gl_g_sum        + q_gl_g
       !   \!/ constant time step dtime assumed
       !       (otherwise, weighting with changing dtime would be required)
 
@@ -4289,7 +4507,10 @@ if ( .not.((OUTPUT==3).and.(flag_3d_output)) ) then
       Q_b_apl_flx       = Q_b_apl_sum       * r_n_flx_ave_cnt_inv
       calving_flx       = calving_sum       * r_n_flx_ave_cnt_inv
       calving_apl_flx   = calving_apl_sum   * r_n_flx_ave_cnt_inv
-#if (DISC>0)   /* Ice discharge parameterisation */
+      frontal_melting_flx     = frontal_melting_sum     * r_n_flx_ave_cnt_inv
+      frontal_melting_apl_flx = frontal_melting_apl_sum * r_n_flx_ave_cnt_inv
+      q_gl_g_flx        = q_gl_g_sum        * r_n_flx_ave_cnt_inv
+#if (DISC>0)   /* Ice discharge parameterization */
       dis_perp_flx      = dis_perp_sum      * r_n_flx_ave_cnt_inv
 #endif
       q_geo_flx         = q_geo_sum         * r_n_flx_ave_cnt_inv
@@ -4303,7 +4524,6 @@ if ( .not.((OUTPUT==3).and.(flag_3d_output)) ) then
       dH_c_dtau_flx     = dH_c_dtau_sum     * r_n_flx_ave_cnt_inv
       dH_t_dtau_flx     = dH_t_dtau_sum     * r_n_flx_ave_cnt_inv
       dH_dtau_flx       = dH_dtau_sum       * r_n_flx_ave_cnt_inv
-      q_gl_g_flx        = q_gl_g_sum        * r_n_flx_ave_cnt_inv
 
 #if (defined(CLIMATOLOGY_EXTRACTION_HACK))
     !%% Climatology extraction hack (must not be used routinely)!
@@ -4331,7 +4551,10 @@ else   ! (OUTPUT==3).and.(flag_3d_output)
    Q_b_apl_flx       = Q_b_apl
    calving_flx       = calving
    calving_apl_flx   = calving_apl
-#if (DISC>0)   /* Ice discharge parameterisation */
+   frontal_melting_flx     = frontal_melting
+   frontal_melting_apl_flx = frontal_melting_apl
+   q_gl_g_flx        = q_gl_g
+#if (DISC>0)   /* Ice discharge parameterization */
    dis_perp_flx      = dis_perp
 #endif
    q_geo_flx         = q_geo
@@ -4345,7 +4568,6 @@ else   ! (OUTPUT==3).and.(flag_3d_output)
    dH_c_dtau_flx     = dH_c_dtau
    dH_t_dtau_flx     = dH_t_dtau
    dH_dtau_flx       = dH_dtau
-   q_gl_g_flx        = q_gl_g
 
 #if (defined(CLIMATOLOGY_EXTRACTION_HACK))
     !%% Climatology extraction hack (must not be used routinely)!
@@ -4427,6 +4649,9 @@ do j=0, JMAX
    if (latd_conv(i,j) < -90.0_sp) latd_conv(i,j) = -90.0_sp
                                  ! constraining to interval [-90 deg, +90 deg]
    cell_area_conv(i,j)   = real(cell_area(j,i),sp)
+   sftgif_conv(i,j)      = real(sftgif(j,i),sp)
+   sftgrf_conv(i,j)      = real(sftgrf(j,i),sp)
+   sftflf_conv(i,j)      = real(sftflf(j,i),sp)
    temp_maat_conv(i,j)   = real(temp_maat(j,i),sp)
    temp_s_conv(i,j)      = real(temp_s(j,i),sp)
    accum_conv(i,j)       = real(accum_flx(j,i)*year2sec,sp)
@@ -4444,8 +4669,11 @@ do j=0, JMAX
    Q_b_apl_conv(i,j)       = real(Q_b_apl_flx(j,i)*year2sec,sp)
    calving_conv(i,j)       = real(calving_flx(j,i)*year2sec,sp)
    calving_apl_conv(i,j)   = real(calving_apl_flx(j,i)*year2sec,sp)
+   frontal_melting_conv(i,j)     = real(frontal_melting_flx(j,i)*year2sec,sp)
+   frontal_melting_apl_conv(i,j) = real(frontal_melting_apl_flx(j,i)*year2sec,sp)
+   q_gl_g_conv(i,j)        = real(q_gl_g_flx(j,i)*year2sec,sp)
 
-#if (DISC>0)   /* Ice discharge parameterisation */
+#if (DISC>0)   /* Ice discharge parameterization */
    dis_perp_conv(i,j)  = real(dis_perp_flx(j,i)*year2sec,sp)
    cst_dist_conv(i,j)  = real(cst_dist(j,i)*0.001_dp,sp)
    cos_grad_tc_conv(i,j) = real(cos_grad_tc(j,i),sp)
@@ -4490,8 +4718,10 @@ do j=0, JMAX
    vy_m_g_conv(i,j)    = real(vy_m_g(j,i)*year2sec,sp)
    vh_m_conv(i,j)      = sqrt( vx_m_g_conv(i,j)**2 + vy_m_g_conv(i,j)**2 )
    c_slide_conv(i,j)   = real(c_slide(j,i)*year2sec,sp)
-   temp_b_conv(i,j)    = real(temp_b(j,i),sp)
-   temph_b_conv(i,j)   = real(temph_b(j,i),sp)
+   temp_b_conv(i,j)     = real(temp_b(j,i),sp)
+   temph_b_conv(i,j)    = real(temph_b(j,i),sp)
+   dtemp_dz_b_conv(i,j) = real(dtemp_dz_b(j,i),sp)
+   temp_mean_conv(i,j)  = real(temp_mean(j,i),sp)
    tau_dr_conv(i,j)    = real(tau_dr(j,i),sp)
    tau_b_conv(i,j)     = real(tau_b(j,i),sp)
    p_b_w_conv(i,j)     = real(p_b_w(j,i),sp)
@@ -4499,7 +4729,6 @@ do j=0, JMAX
    q_w_x_conv(i,j)     = real(q_w_x(j,i)*year2sec,sp)
    q_w_y_conv(i,j)     = real(q_w_y(j,i)*year2sec,sp)
    H_w_conv(i,j)       = real(H_w(j,i),sp)
-   q_gl_g_conv(i,j)    = real(q_gl_g_flx(j,i)*year2sec,sp)
    ratio_sl_sia_x_conv(i,j) = real(ratio_sl_sia_x(j,i),sp)
    ratio_sl_sia_y_conv(i,j) = real(ratio_sl_sia_y(j,i),sp)
    ratio_sl_sia_conv(i,j)   = real(ratio_sl_sia(j,i),sp)
@@ -4701,6 +4930,21 @@ call check( nf90_put_var(ncid, ncv, cell_area_conv, &
                          start=nc2cor_ij, count=nc2cnt_ij), &
             thisroutine )
 
+call check( nf90_inq_varid(ncid, 'sftgif', ncv), thisroutine )
+call check( nf90_put_var(ncid, ncv, sftgif_conv, &
+                         start=nc2cor_ij, count=nc2cnt_ij), &
+            thisroutine )
+
+call check( nf90_inq_varid(ncid, 'sftgrf', ncv), thisroutine )
+call check( nf90_put_var(ncid, ncv, sftgrf_conv, &
+                         start=nc2cor_ij, count=nc2cnt_ij), &
+            thisroutine )
+
+call check( nf90_inq_varid(ncid, 'sftflf', ncv), thisroutine )
+call check( nf90_put_var(ncid, ncv, sftflf_conv, &
+                         start=nc2cor_ij, count=nc2cnt_ij), &
+            thisroutine )
+
 call check( nf90_inq_varid(ncid, 'temp_maat', ncv), thisroutine )
 call check( nf90_put_var(ncid, ncv, temp_maat_conv, &
                          start=nc2cor_ij, count=nc2cnt_ij), &
@@ -4786,7 +5030,22 @@ call check( nf90_put_var(ncid, ncv, calving_apl_conv, &
                          start=nc2cor_ij, count=nc2cnt_ij), &
             thisroutine )
 
-#if (DISC>0)   /* Ice discharge parameterisation */
+call check( nf90_inq_varid(ncid, 'frontal_melting', ncv), thisroutine )
+call check( nf90_put_var(ncid, ncv, frontal_melting_conv, &
+                         start=nc2cor_ij, count=nc2cnt_ij), &
+            thisroutine )
+
+call check( nf90_inq_varid(ncid, 'frontal_melting_apl', ncv), thisroutine )
+call check( nf90_put_var(ncid, ncv, frontal_melting_apl_conv, &
+                         start=nc2cor_ij, count=nc2cnt_ij), &
+            thisroutine )
+
+call check( nf90_inq_varid(ncid, 'q_gl_g', ncv), thisroutine )
+call check( nf90_put_var(ncid, ncv, q_gl_g_conv, &
+                         start=nc2cor_ij, count=nc2cnt_ij), &
+            thisroutine )
+
+#if (DISC>0)   /* Ice discharge parameterization */
 
 call check( nf90_inq_varid(ncid, 'dis_perp', ncv), thisroutine )
 call check( nf90_put_var(ncid, ncv, dis_perp_conv, &
@@ -5045,6 +5304,16 @@ call check( nf90_put_var(ncid, ncv, temph_b_conv, &
                          start=nc2cor_ij, count=nc2cnt_ij), &
             thisroutine )
 
+call check( nf90_inq_varid(ncid, 'dtemp_dz_b', ncv), thisroutine )
+call check( nf90_put_var(ncid, ncv, dtemp_dz_b_conv, &
+                         start=nc2cor_ij, count=nc2cnt_ij), &
+            thisroutine )
+
+call check( nf90_inq_varid(ncid, 'temp_mean', ncv), thisroutine )
+call check( nf90_put_var(ncid, ncv, temp_mean_conv, &
+                         start=nc2cor_ij, count=nc2cnt_ij), &
+            thisroutine )
+
 call check( nf90_inq_varid(ncid, 'tau_dr', ncv), thisroutine )
 call check( nf90_put_var(ncid, ncv, tau_dr_conv, &
                          start=nc2cor_ij, count=nc2cnt_ij), &
@@ -5077,11 +5346,6 @@ call check( nf90_put_var(ncid, ncv, q_w_y_conv, &
 
 call check( nf90_inq_varid(ncid, 'H_w', ncv), thisroutine )
 call check( nf90_put_var(ncid, ncv, H_w_conv, &
-                         start=nc2cor_ij, count=nc2cnt_ij), &
-            thisroutine )
-
-call check( nf90_inq_varid(ncid, 'q_gl_g', ncv), thisroutine )
-call check( nf90_put_var(ncid, ncv, q_gl_g_conv, &
                          start=nc2cor_ij, count=nc2cnt_ij), &
             thisroutine )
 
@@ -5318,7 +5582,9 @@ real(dp) :: time_val, &
             H_max, H_t_max, zs_max, vs_max, Tbh_max, &
             dV_dt, Q_s, precip_tot, runoff_tot, &
             Q_b, Q_temp, bmb_tot, bmb_gr_tot, bmb_fl_tot, &
-            calv_tot, mbp, mb_resid, mb_mis, disc_lsc, disc_ssc
+            calv_tot, front_melt_tot, q_gl_tot, &
+            mbp, mb_resid, mb_mis, &
+            disc_lsc, disc_ssc
 real(dp) :: x_pos, y_pos
 real(dp), dimension(0:JMAX,0:IMAX) :: H_cold, H_temp
 real(dp) :: Tbh_help
@@ -5359,6 +5625,8 @@ real(dp), dimension(0:99), save :: Q_s_sum         = 0.0_dp, &
                                    Q_b_sum         = 0.0_dp, &
                                    Q_temp_sum      = 0.0_dp, &
                                    calv_tot_sum    = 0.0_dp, &
+                                   front_melt_tot_sum = 0.0_dp, &
+                                   q_gl_tot_sum    = 0.0_dp, &
 #if (DISC>0)
                                    disc_lsc_sum    = 0.0_dp, &
                                    disc_ssc_sum    = 0.0_dp, &
@@ -5381,6 +5649,8 @@ real(dp) :: Q_s_flx        , &
             Q_b_flx        , &
             Q_temp_flx     , &
             calv_tot_flx   , &
+            front_melt_tot_flx , &
+            q_gl_tot_flx   , &
 #if (DISC>0)
             disc_lsc_flx   , &
             disc_ssc_flx   , &
@@ -5455,7 +5725,8 @@ do n=0, maxval(mask_region)   ! n=0: entire ice sheet, n>0: defined regions
                             H_max, H_t_max, zs_max, vs_max, Tbh_max, &
                             dV_dt, Q_s, precip_tot, runoff_tot, &
                             Q_b, Q_temp, bmb_tot, bmb_gr_tot, bmb_fl_tot, &
-                            calv_tot, disc_lsc, disc_ssc, &
+                            calv_tot, front_melt_tot, q_gl_tot, &
+                            disc_lsc, disc_ssc, &
                             mbp, mb_resid, mb_mis)
 
    else
@@ -5472,7 +5743,8 @@ do n=0, maxval(mask_region)   ! n=0: entire ice sheet, n>0: defined regions
                             H_max, H_t_max, zs_max, vs_max, Tbh_max, &
                             dV_dt, Q_s, precip_tot, runoff_tot, &
                             Q_b, Q_temp, bmb_tot, bmb_gr_tot, bmb_fl_tot, &
-                            calv_tot, disc_lsc, disc_ssc, &
+                            calv_tot, front_melt_tot, q_gl_tot, &
+                            disc_lsc, disc_ssc, &
                             mbp, mb_resid, mb_mis, &
                             opt_flag_region=flag_region)
 
@@ -5494,6 +5766,8 @@ do n=0, maxval(mask_region)   ! n=0: entire ice sheet, n>0: defined regions
    Q_b_flx         = Q_b
    Q_temp_flx      = Q_temp
    calv_tot_flx    = calv_tot
+   front_melt_tot_flx = front_melt_tot
+   q_gl_tot_flx    = q_gl_tot
 #if (DISC>0)
    disc_lsc_flx    = disc_lsc
    disc_ssc_flx    = disc_ssc
@@ -5519,6 +5793,8 @@ do n=0, maxval(mask_region)   ! n=0: entire ice sheet, n>0: defined regions
       Q_b_sum(n)         = 0.0_dp
       Q_temp_sum(n)      = 0.0_dp
       calv_tot_sum(n)    = 0.0_dp
+      front_melt_tot_sum(n) = 0.0_dp
+      q_gl_tot_sum(n)    = 0.0_dp
 #if (DISC>0)
       disc_lsc_sum(n)    = 0.0_dp
       disc_ssc_sum(n)    = 0.0_dp
@@ -5543,6 +5819,8 @@ do n=0, maxval(mask_region)   ! n=0: entire ice sheet, n>0: defined regions
    Q_b_sum(n)         = Q_b_sum(n)        + Q_b
    Q_temp_sum(n)      = Q_temp_sum(n)     + Q_temp
    calv_tot_sum(n)    = calv_tot_sum(n)   + calv_tot
+   front_melt_tot_sum(n) = front_melt_tot_sum(n) + front_melt_tot
+   q_gl_tot_sum(n)    = q_gl_tot_sum(n)   + q_gl_tot
 #if (DISC>0)
    disc_lsc_sum(n)    = disc_lsc_sum(n)   + disc_lsc
    disc_ssc_sum(n)    = disc_ssc_sum(n)   + disc_ssc
@@ -5569,6 +5847,8 @@ do n=0, maxval(mask_region)   ! n=0: entire ice sheet, n>0: defined regions
       Q_b_flx         = Q_b_sum(n)        * r_n_flx_ave_cnt_inv
       Q_temp_flx      = Q_temp_sum(n)     * r_n_flx_ave_cnt_inv
       calv_tot_flx    = calv_tot_sum(n)   * r_n_flx_ave_cnt_inv
+      front_melt_tot_flx = front_melt_tot_sum(n) * r_n_flx_ave_cnt_inv
+      q_gl_tot_flx    = q_gl_tot_sum(n)   * r_n_flx_ave_cnt_inv
 #if (DISC>0)
       disc_lsc_flx    = disc_lsc_sum(n)   * r_n_flx_ave_cnt_inv
       disc_ssc_flx    = disc_ssc_sum(n)   * r_n_flx_ave_cnt_inv
@@ -6023,10 +6303,10 @@ do n=0, maxval(mask_region)   ! n=0: entire ice sheet, n>0: defined regions
       buffer = 'm SLE'
       call check( nf90_put_att(ncid(n), ncv, 'units', trim(buffer)), &
                   thisroutine )
-      buffer = 'land_ice_volume_sle'
+      buffer = 'land_ice_volume_not_displacing_sea_water_sle'
       call check( nf90_put_att(ncid(n), ncv, 'standard_name', trim(buffer)), &
                   thisroutine )
-      buffer = 'Ice volume in SLE'
+      buffer = 'Ice volume above flotation in SLE'
       call check( nf90_put_att(ncid(n), ncv, 'long_name', trim(buffer)), &
                   thisroutine )
 
@@ -6218,6 +6498,41 @@ do n=0, maxval(mask_region)   ! n=0: entire ice sheet, n>0: defined regions
       call check( nf90_put_att(ncid(n), ncv, 'standard_name', trim(buffer)), &
                   thisroutine )
       buffer = 'Total calving rate'
+      call check( nf90_put_att(ncid(n), ncv, 'long_name', trim(buffer)), &
+                  thisroutine )
+
+!    ---- front_melt_tot
+
+      call check( nf90_inq_dimid(ncid(n), 't', nc1d), thisroutine )
+
+      call check( nf90_def_var(ncid(n), &
+                               'front_melt_tot', NF90_FLOAT, nc1d, ncv), &
+                  thisroutine )
+
+      buffer = 'm3 ice equiv. a-1'
+      call check( nf90_put_att(ncid(n), ncv, 'units', trim(buffer)), &
+                  thisroutine )
+      buffer = 'tendency_of_land_ice_volume_due_to_frontal_melting'
+      call check( nf90_put_att(ncid(n), ncv, 'standard_name', trim(buffer)), &
+                  thisroutine )
+      buffer = 'Total frontal melting rate'
+      call check( nf90_put_att(ncid(n), ncv, 'long_name', trim(buffer)), &
+                  thisroutine )
+
+!    ---- q_gl_tot
+
+      call check( nf90_inq_dimid(ncid(n), 't', nc1d), thisroutine )
+
+      call check( nf90_def_var(ncid(n), 'q_gl_tot', NF90_FLOAT, nc1d, ncv), &
+                  thisroutine )
+
+      buffer = 'm3 ice equiv. a-1'
+      call check( nf90_put_att(ncid(n), ncv, 'units', trim(buffer)), &
+                  thisroutine )
+      buffer = 'tendency_of_grounded_ice_volume_due_to_flux_at_grounding_line'
+      call check( nf90_put_att(ncid(n), ncv, 'standard_name', trim(buffer)), &
+                  thisroutine )
+      buffer = 'Total volume flux across the grounding line'
       call check( nf90_put_att(ncid(n), ncv, 'long_name', trim(buffer)), &
                   thisroutine )
 
@@ -6598,6 +6913,14 @@ do n=0, maxval(mask_region)   ! n=0: entire ice sheet, n>0: defined regions
       call check( nf90_put_var(ncid(n), ncv, real(calv_tot_flx,sp), &
                                start=nc1cor), thisroutine )
 
+      call check( nf90_inq_varid(ncid(n), 'front_melt_tot', ncv), thisroutine )
+      call check( nf90_put_var(ncid(n), ncv, real(front_melt_tot_flx,sp), &
+                               start=nc1cor), thisroutine )
+
+      call check( nf90_inq_varid(ncid(n), 'q_gl_tot', ncv), thisroutine )
+      call check( nf90_put_var(ncid(n), ncv, real(q_gl_tot_flx,sp), &
+                               start=nc1cor), thisroutine )
+
 #if (DISC>0)
       call check( nf90_inq_varid(ncid(n), 'disc_lsc', ncv), thisroutine )
       call check( nf90_put_var(ncid(n), ncv, real(disc_lsc_flx,sp), &
@@ -6685,7 +7008,8 @@ subroutine scalar_variables(time, &
                             H_max, H_t_max, zs_max, vs_max, Tbh_max, &
                             dV_dt, Q_s, precip_tot, runoff_tot, &
                             Q_b, Q_temp, bmb_tot, bmb_gr_tot, bmb_fl_tot, &
-                            calv_tot, disc_lsc, disc_ssc, &
+                            calv_tot, front_melt_tot, q_gl_tot, &
+                            disc_lsc, disc_ssc, &
                             mbp, mb_resid, mb_mis, &
                             opt_flag_region)
 
@@ -6702,7 +7026,8 @@ real(dp), intent(out) :: time_val, &
                          H_max, H_t_max, zs_max, vs_max, Tbh_max, &
                          dV_dt, Q_s, precip_tot, runoff_tot, &
                          Q_b, Q_temp, bmb_tot, bmb_gr_tot, bmb_fl_tot, &
-                         calv_tot, mbp, mb_resid, &
+                         calv_tot, front_melt_tot, q_gl_tot, &
+                         mbp, mb_resid, &
                          mb_mis, disc_lsc, disc_ssc
 
 integer(i4b) :: i, j
@@ -6736,33 +7061,45 @@ V_temp     = 0.0_dp
 A_temp     = 0.0_dp
 H_max      = 0.0_dp
 H_t_max    = 0.0_dp
-zs_max     = no_value_neg_2
+zs_max     = r_no_value_neg_2
 vs_max     = 0.0_dp
-Tbh_max    = no_value_neg_2
+Tbh_max    = r_no_value_neg_2
 
 do i=0, IMAX
 do j=0, JMAX
 
    if (flag_inner_point(j,i).and.flag_region(j,i)) then
 
-      if (mask(j,i)==0) then   ! grounded ice
+      if (sftgrf(j,i) > eps_dp) then   ! grounded ice (at least partly)
 
-         if (zs(j,i)       > zs_max)  zs_max  = zs(j,i)
-         if (H(j,i)        > H_max  ) H_max   = H(j,i)
-         if (H_temp(j,i)   > H_t_max) H_t_max = H_temp(j,i)
-
-         V_grounded = V_grounded + H(j,i)     *cell_area(j,i)
-         V_temp     = V_temp     + H_temp(j,i)*cell_area(j,i)
+         V_grounded = V_grounded + (H(j,i)*cell_area(j,i))*sftgrf(j,i)
+         A_grounded = A_grounded + cell_area(j,i)*sftgrf(j,i)
 
 #if (!defined(NMARS) && !defined(SMARS))   /* terrestrial ice sheet */
-         V_gr_redu = V_gr_redu &
-                     + rhosw_rho_ratio &
-                          *max((z_sl(j,i)-zl(j,i)),0.0_dp)*cell_area(j,i)
+         V_gr_redu  = V_gr_redu &
+                      + (rhosw_rho_ratio  &
+                           *max((z_sl(j,i)-zl(j,i)),0.0_dp)*cell_area(j,i)) &
+                           *sftgrf(j,i)
 #endif
 
-         A_grounded = A_grounded + cell_area(j,i)
+         V_temp = V_temp + (H_temp(j,i)*cell_area(j,i))*sftgrf(j,i)
 
-         if (n_cts(j,i) /= -1) A_temp = A_temp + cell_area(j,i)
+         if (n_cts(j,i) /= -1) A_temp = A_temp + cell_area(j,i)*sftgrf(j,i)
+
+      end if
+
+      if (sftflf(j,i) > eps_dp) then   ! floating ice (at least partly)
+
+         V_floating = V_floating + (H(j,i)*cell_area(j,i))*sftflf(j,i)
+         A_floating = A_floating + cell_area(j,i)*sftflf(j,i)
+
+      end if
+
+      if (mask(j,i)==0) then   ! grounded ice
+
+         if (zs(j,i)     > zs_max)  zs_max  = zs(j,i)
+         if (H(j,i)      > H_max  ) H_max   = H(j,i)
+         if (H_temp(j,i) > H_t_max) H_t_max = H_temp(j,i)
 
          vs_help = sqrt(0.25_dp &
                           * ( (vx_c(KCMAX,j,i)+vx_c(KCMAX,j,i-1))**2 &
@@ -6780,11 +7117,8 @@ do j=0, JMAX
                                     ! (basal temperature assumed to be below
                                     ! the pressure melting point for pure ice)
 
-         if (zs(j,i)    > zs_max) zs_max = zs(j,i)
-         if (H(j,i)     > H_max)  H_max  = H(j,i)
-
-         V_floating = V_floating + H(j,i)*cell_area(j,i)
-         A_floating = A_floating + cell_area(j,i)
+         if (zs(j,i) > zs_max) zs_max = zs(j,i)
+         if (H(j,i)  > H_max)  H_max  = H(j,i)
 
          vs_help = sqrt(0.25_dp &
                           * ( (vx_c(KCMAX,j,i)+vx_c(KCMAX,j,i-1))**2 &
@@ -6862,12 +7196,12 @@ do j=0, JMAX
            .or.(mask(j,i)==3).or.(mask_old(j,i)==3) &
          ) &   ! grounded or floating ice before or after the time step
          Q_b = Q_b + Q_bm(j,i) * cell_area(j,i)
-                                 !!% Also *_apl required (or delete?)
+                                 !%% Also *_apl required (or delete?)
 
       if ( (mask(j,i)==0).or.(mask_old(j,i)==0) &
          ) &   ! grounded ice before or after the time step
          Q_temp = Q_temp + Q_tld(j,i) * cell_area(j,i)
-                                        !!% Also *_apl required (or delete?)
+                                        !%% Also *_apl required (or delete?)
 
    end if
 
@@ -6890,7 +7224,7 @@ do j=0, JMAX
            .or.(mask(j,i)==3).or.(mask_old(j,i)==3) ) then
                ! grounded or floating ice before or after the time step
          dV_dt = dV_dt + (dzs_dtau(j,i)-dzb_dtau(j,i))*cell_area(j,i)
-                 !!% change to more direct, V_tot-based computation?
+                 !%% change to more direct, V_tot-based computation?
       end if
 
       precip_tot = precip_tot + accum_apl(j,i)*cell_area(j,i)
@@ -6925,6 +7259,10 @@ PAT    = 0.0_dp
 PAH    = 0.0_dp
 mb_mis = 0.0_dp
 
+front_melt_tot = 0.0_dp
+
+q_gl_tot = 0.0_dp
+
 do i=0, IMAX
 do j=0, JMAX
 
@@ -6958,6 +7296,11 @@ do j=0, JMAX
 
       ! Actual ice mass balance (from top melt, bottom melt and calving)
       MB = MB + mb_source_apl(j,i)*cell_area(j,i)
+
+      front_melt_tot = front_melt_tot &
+                          + frontal_melting_apl(j,i) * cell_area(j,i)
+
+      q_gl_tot = q_gl_tot + q_gl_g(j,i) * cell_area(j,i)
 
    end if
 
@@ -7003,15 +7346,19 @@ runoff_tot = runoff_tot * year2sec
                         ! m3/s ice equiv. -> m3/a ice equiv.
 calv_tot   = calv_tot   * year2sec
                         ! m3/s ice equiv. -> m3/a ice equiv.
+front_melt_tot = front_melt_tot * year2sec
+                        ! m3/s ice equiv. -> m3/a ice equiv.
 
 if (precip_tot /= 0.0_dp) then
-   mbp = calv_tot/precip_tot
+   mbp = (calv_tot+front_melt_tot)/precip_tot
 else
    mbp = 0.0_dp
 end if
 
-mb_resid = Q_s + bmb_tot - calv_tot - dV_dt
-!!% (previously) mb_resid = MB - dV_dt
+mb_resid = Q_s + bmb_tot - ( calv_tot + front_melt_tot ) - dV_dt
+
+q_gl_tot = q_gl_tot * year2sec
+                        ! m3/s ice equiv. -> m3/a ice equiv.
 
 end subroutine scalar_variables
 

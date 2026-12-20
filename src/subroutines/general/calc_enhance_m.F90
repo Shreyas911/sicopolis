@@ -411,7 +411,7 @@ contains
   enh_stream = ENH_STREAM
   if (enh_stream >= 0.0_dp) flag_enh_stream = .true.
 #else
-  enh_stream = no_value_neg_1   ! negative dummy value
+  enh_stream = r_no_value_neg_1   ! negative dummy value
 #endif
 
   end subroutine calc_enhance_stream_const
@@ -487,8 +487,10 @@ contains
 #if (FLOW_LAW==1)
   enh_mult = exp(-d_n_power_law*2.0_dp*frac_dust)
 #elif (FLOW_LAW==4)
-  errormsg = ' >>> mod_enhance_dust: FLOW_LAW==4 not yet implemented!'
-  call error(errormsg)
+  enh_mult = exp(-2.0_dp*frac_dust)
+              ! assuming that the linear (n=1) contribution
+              ! in the polynomial Smith-Morland flow law
+              ! is dominant under Martian conditions
 #endif
 
   enh_t = enh_t * enh_mult

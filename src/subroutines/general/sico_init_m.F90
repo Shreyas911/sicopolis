@@ -91,14 +91,14 @@ subroutine sico_init(dtime, dtime_temp, dtime_wss, dtime_out, dtime_ser, &
   use calc_vxy_m
   use calc_vz_m
   use calc_dxyz_m
-  use calc_temp_melt_bas_m
+  use calc_temp_aux_m
 
 #if !defined(ALLOW_TAPENADE) /* NORMAL */
   use output_m
 #endif /* NORMAL */
 
 #if (defined(ALLOW_NODIFF) || defined(ALLOW_GRDCHK) || defined(ALLOW_TAPENADE))
-  use calc_temp_melt_bas_m
+  use calc_temp_aux_m
   use calc_bas_melt_m
   use calc_thk_water_bas_m
   use calc_pressure_water_bas_m
@@ -116,7 +116,7 @@ real(dp),     intent(out) :: dxi, deta, dzeta_c, dzeta_t, dzeta_r
 
 integer(i4b) :: i, j, kc, kt, kr, m, n, ir, jr, n1, n2
 integer(i4b) :: ios, ios1, ios2, ios3, ios4
-integer(i4b) :: istat, ierr
+integer(i4b) :: istat, istat1, istat2, ierr
 integer(i4b) :: n_q_geo_mod
 integer(i4b) :: itercount
 real(dp) :: dtime0, dtime_temp0, dtime_wss0, dtime_out0, dtime_ser0
@@ -155,16 +155,21 @@ real(dp), dimension(0:JMAX,0:IMAX) :: field2d_aux
 real(dp), dimension(0:IMAX,0:JMAX) :: field2d_tra_aux
 
 integer(i4b) :: n_slide_regions
-#if (!defined(N_SLIDE_REGIONS) || N_SLIDE_REGIONS<=1)
+#if (!defined(N_SLIDE_REGIONS) || N_SLIDE_REGIONS<=1 || SLIDE_LAW==0)
 real(dp) :: p_weert_aux(1)
 real(dp) :: q_weert_aux(1)
 real(dp) :: c_slide_aux(1)
 real(dp) :: gamma_slide_aux(1)
-#else
+#elif (N_SLIDE_REGIONS<9999)
 real(dp) :: p_weert_aux(N_SLIDE_REGIONS)
 real(dp) :: q_weert_aux(N_SLIDE_REGIONS)
 real(dp) :: c_slide_aux(N_SLIDE_REGIONS)
 real(dp) :: gamma_slide_aux(N_SLIDE_REGIONS)
+#else
+real(dp) :: p_weert_aux(1)
+real(dp) :: q_weert_aux(1)
+real(dp) :: c_slide_aux(1)
+real(dp) :: gamma_slide_aux(1)
 #endif
 
 #if (!defined(N_BM_REGIONS) || N_BM_REGIONS<=1)
@@ -192,16 +197,13 @@ character(len=64) :: ch_initmip_bmb_anom_file
 character(len=64) :: ch_larmip_regions_file
 #endif
 
-#if (FLOATING_ICE_BASAL_MELTING==6)
+#if (FLOATING_ICE_BASAL_MELTING==6 || FLOATING_ICE_BASAL_MELTING==7 || FLOATING_ICE_BASAL_MELTING==8)
 real(dp), dimension(0:IMAX,0:JMAX,0:NZ_TF_BM) :: tf_bm_present_aux
+#if (FLOATING_ICE_BASAL_MELTING==7)
+real(dp), parameter :: so_bm_default = 34.7_dp
+                                   ! Default value of the oceanic salinity (PSU)
+real(dp), dimension(0:IMAX,0:JMAX,0:NZ_SO_BM) :: so_bm_present_aux
 #endif
-
-#if (defined(ANT) && ICE_SHELF_COLLAPSE_MASK==1)
-real(dp), dimension(0:IMAX,0:JMAX) :: H_ref_retreat_conv
-#endif
-
-#if (defined(GRL) && RETREAT_MASK==1)
-real(dp), dimension(0:IMAX,0:JMAX) :: H_ref_retreat_conv
 #endif
 
 integer(i4b) :: dimid, ncid, ncv
@@ -394,6 +396,9 @@ year2sec = 3.1556925445e+07_dp
 #endif
 
 sec2year = 1.0_dp/year2sec
+
+day2sec = 86400.0_dp
+sec2day = 1.0_dp/day2sec
 
 #if (defined(PARAM_RHO))
 RHO = real(PARAM_RHO,dp)
@@ -1660,6 +1665,19 @@ write(10, fmt=trim(fmt2)) 'FIN_VISC = ', FIN_VISC
 #if (FIN_VISC==2)
 write(10, fmt=trim(fmt3)) 'SIGMA_RES =', SIGMA_RES
 #endif
+#elif (FLOW_LAW==4)
+#if (defined(SM_COEFF0))
+write(10, fmt=trim(fmt3)) 'SM_COEFF0 =', SM_COEFF0
+#endif
+#if (defined(SM_COEFF1))
+write(10, fmt=trim(fmt3)) 'SM_COEFF1 =', SM_COEFF1
+#endif
+#if (defined(SM_COEFF2))
+write(10, fmt=trim(fmt3)) 'SM_COEFF2 =', SM_COEFF2
+#endif
+#endif
+#if (defined(D_E_MIN))
+write(10, fmt=trim(fmt3)) 'D_E_MIN =', D_E_MIN
 #endif
 write(10, fmt=trim(fmt1)) ' '
 
@@ -2020,12 +2038,14 @@ end if
 #if (defined(ANT) && defined(ICE_SHELF_COLLAPSE_MASK))
 write(10, fmt=trim(fmt2)) 'ICE_SHELF_COLLAPSE_MASK = ', ICE_SHELF_COLLAPSE_MASK
 #if (ICE_SHELF_COLLAPSE_MASK==1)
+#if (defined(ICE_SHELF_COLLAPSE_LOCATION))
+write(10, fmt=trim(fmt2)) 'ICE_SHELF_COLLAPSE_LOCATION = ', &
+                             ICE_SHELF_COLLAPSE_LOCATION
+#endif
 write(10, fmt=trim(fmt1)) 'ICE_SHELF_COLLAPSE_MASK_DIR   = ' &
                              //ICE_SHELF_COLLAPSE_MASK_DIR
 write(10, fmt=trim(fmt1)) 'ICE_SHELF_COLLAPSE_MASK_FILES = ' &
                              //ICE_SHELF_COLLAPSE_MASK_FILES
-write(10, fmt=trim(fmt1)) 'ICE_SHELF_COLLAPSE_MASK_H_REF_FILE = ' &
-                             //ICE_SHELF_COLLAPSE_MASK_H_REF_FILE
 write(10, fmt=trim(fmt2)) 'ICE_SHELF_COLLAPSE_MASK_TIME_MIN = ', &
                              ICE_SHELF_COLLAPSE_MASK_TIME_MIN
 write(10, fmt=trim(fmt2)) 'ICE_SHELF_COLLAPSE_MASK_TIME_MAX = ', &
@@ -2034,14 +2054,24 @@ write(10, fmt=trim(fmt2)) 'ICE_SHELF_COLLAPSE_MASK_TIME_MAX = ', &
 write(10, fmt=trim(fmt1)) ' '
 #endif
 
-#if (defined(GRL) && defined(RETREAT_MASK))
-write(10, fmt=trim(fmt2)) 'RETREAT_MASK = ', RETREAT_MASK
-#if (RETREAT_MASK==1)
-write(10, fmt=trim(fmt1)) 'RETREAT_MASK_DIR   = '//RETREAT_MASK_DIR
-write(10, fmt=trim(fmt1)) 'RETREAT_MASK_FILES = '//RETREAT_MASK_FILES
-write(10, fmt=trim(fmt1)) 'RETREAT_MASK_H_REF_FILE = '//RETREAT_MASK_H_REF_FILE
-write(10, fmt=trim(fmt2)) 'RETREAT_MASK_TIME_MIN = ', RETREAT_MASK_TIME_MIN
-write(10, fmt=trim(fmt2)) 'RETREAT_MASK_TIME_MAX = ', RETREAT_MASK_TIME_MAX
+#if (defined(FRONTAL_MELTING))
+write(10, fmt=trim(fmt2)) 'FRONTAL_MELTING = ', FRONTAL_MELTING
+#if (FRONTAL_MELTING==1)
+write(10, fmt=trim(fmt2)) 'N_SGD_REGIONS = ', N_SGD_REGIONS
+write(10, fmt=trim(fmt1)) 'SGD_REGIONS_FILE = '//SGD_REGIONS_FILE
+write(10, fmt=trim(fmt1)) 'SGD_TF_DIR = '//SGD_TF_DIR
+write(10, fmt=trim(fmt1)) 'SGD_SUBDIR = '//SGD_SUBDIR
+write(10, fmt=trim(fmt1)) 'SGD_FILES  = '//SGD_FILES
+write(10, fmt=trim(fmt1)) 'TF_SUBDIR  = '//TF_SUBDIR
+write(10, fmt=trim(fmt1)) 'TF_FILES   = '//TF_FILES
+write(10, fmt=trim(fmt2)) 'SGD_TF_TIME_MIN = ', SGD_TF_TIME_MIN
+write(10, fmt=trim(fmt2)) 'SGD_TF_TIME_MAX = ', SGD_TF_TIME_MAX
+#if (defined(LAMBDA_A_FRONT_MELT))
+write(10, fmt=trim(fmt3)) 'LAMBDA_A_FRONT_MELT =', LAMBDA_A_FRONT_MELT
+#endif
+#if (defined(LAMBDA_B_FRONT_MELT))
+write(10, fmt=trim(fmt3)) 'LAMBDA_B_FRONT_MELT =', LAMBDA_B_FRONT_MELT
+#endif
 #endif
 write(10, fmt=trim(fmt1)) ' '
 #endif
@@ -2078,8 +2108,9 @@ write(10, fmt=trim(fmt1)) ' '
 #if (defined(BASAL_HYDROLOGY))
 write(10, fmt=trim(fmt2)) 'BASAL_HYDROLOGY = ', BASAL_HYDROLOGY
 #if (BASAL_HYDROLOGY==1 && defined(MELT_DRAIN))
-write(10, fmt=trim(fmt2)) 'MELT_DRAIN = ', MELT_DRAIN
+write(10, fmt=trim(fmt3)) 'MELT_DRAIN =', real(MELT_DRAIN,dp)
 #endif
+write(10, fmt=trim(fmt1)) ' '
 #endif
 
 write(10, fmt=trim(fmt2)) 'SLIDE_LAW = ', SLIDE_LAW
@@ -2088,21 +2119,26 @@ write(10, fmt=trim(fmt2)) 'SLIDE_LAW = ', SLIDE_LAW
 
 #if (defined(N_SLIDE_REGIONS))
 write(10, fmt=trim(fmt2)) 'N_SLIDE_REGIONS = ', N_SLIDE_REGIONS
-#if (N_SLIDE_REGIONS>1)
+#if (N_SLIDE_REGIONS>1 && N_SLIDE_REGIONS<9999)
 write(10, fmt=trim(fmt1)) 'SLIDE_REGIONS_FILE = '//SLIDE_REGIONS_FILE
 #endif
 #endif
 
 #if (!defined(N_SLIDE_REGIONS) || N_SLIDE_REGIONS<=1)
 n_slide_regions = 1
-#else
+#elif (N_SLIDE_REGIONS<9999)
 n_slide_regions = N_SLIDE_REGIONS
+#else
+n_slide_regions = 1
 #endif
 
 #if (defined(BASAL_WATER_PRESSURE))
 write(10, fmt=trim(fmt2)) 'BASAL_WATER_PRESSURE = ', BASAL_WATER_PRESSURE
 #endif
 
+#if (N_SLIDE_REGIONS>=9999)
+c_slide_aux = r_no_value_pos_1   ! dummy value
+#else
 #if (defined(C_SLIDE_DIMLESS))
 c_slide_aux = C_SLIDE_DIMLESS
 #elif (defined(C_SLIDE))
@@ -2113,9 +2149,25 @@ errormsg = ' >>> sico_init: Either ''C_SLIDE_DIMLESS'' or ''C_SLIDE'' ' &
          //'                must be defined in the run-specs header!'
 call error(errormsg)
 #endif
+#endif
+
 gamma_slide_aux = GAMMA_SLIDE
 p_weert_aux = real(P_WEERT,dp)
 q_weert_aux = real(Q_WEERT,dp)
+
+#if (N_SLIDE_REGIONS>=9999)
+
+#if (defined(C_SLIDE_DIMLESS_FILE))
+write(10, fmt=trim(fmt1)) 'C_SLIDE_DIMLESS_FILE = ' &
+                          // trim(C_SLIDE_DIMLESS_FILE)
+#else
+errormsg = ' >>> sico_init: ''C_SLIDE_DIMLESS_FILE'' ' &
+         //                 end_of_line &
+         //'                must be defined in the run-specs header!'
+call error(errormsg)
+#endif
+
+#else
 
 #if (defined(C_SLIDE_DIMLESS))
 write(10, fmt=trim(fmt3)) 'C_SLIDE_DIMLESS =', c_slide_aux(1)
@@ -2133,22 +2185,24 @@ end do
 #endif
 #endif
 
+#endif
+
 write(10, fmt=trim(fmt3)) 'GAMMA_SLIDE =', gamma_slide_aux(1)
-#if (N_SLIDE_REGIONS>1)
+#if (N_SLIDE_REGIONS>1 && N_SLIDE_REGIONS<9999)
 do n=2, n_slide_regions
    write(10, fmt=trim(fmt3)) '             ', gamma_slide_aux(n)
 end do
 #endif
 
 write(10, fmt=trim(fmt3)) 'P_WEERT =', p_weert_aux(1)
-#if (N_SLIDE_REGIONS>1)
+#if (N_SLIDE_REGIONS>1 && N_SLIDE_REGIONS<9999)
 do n=2, n_slide_regions
    write(10, fmt=trim(fmt3)) '         ', p_weert_aux(n)
 end do
 #endif
 
 write(10, fmt=trim(fmt3)) 'Q_WEERT =', q_weert_aux(1)
-#if (N_SLIDE_REGIONS>1)
+#if (N_SLIDE_REGIONS>1 && N_SLIDE_REGIONS<9999)
 do n=2, n_slide_regions
    write(10, fmt=trim(fmt3)) '         ', q_weert_aux(n)
 end do
@@ -2203,7 +2257,14 @@ write(10, fmt=trim(fmt3)) 'ALPHA_QBM  =', ALPHA_QBM
 write(10, fmt=trim(fmt3)) 'H_W_0 =', H_W_0
 write(10, fmt=trim(fmt1)) ' '
 
-#if (FLOATING_ICE_BASAL_MELTING==6)
+#if (FLOATING_ICE_BASAL_MELTING==6 || FLOATING_ICE_BASAL_MELTING==7 || FLOATING_ICE_BASAL_MELTING==8)
+
+#if (FLOATING_ICE_BASAL_MELTING==6 || FLOATING_ICE_BASAL_MELTING==7)
+
+#if (defined(PARAM_LOCAL_SEMILOCAL))
+write(10, fmt=trim(fmt2)) 'PARAM_LOCAL_SEMILOCAL = ', PARAM_LOCAL_SEMILOCAL
+#endif
+
 write(10, fmt=trim(fmt2)) 'N_BM_REGIONS = ', N_BM_REGIONS
 write(10, fmt=trim(fmt1)) 'BM_REGIONS_FILE = '//BM_REGIONS_FILE
 gamma0_bm_aux   = GAMMA0_BM
@@ -2216,6 +2277,15 @@ write(10, fmt=trim(fmt3)) 'DELTA_TF_BM =', delta_tf_bm_aux(1)
 do n=2, N_BM_REGIONS
    write(10, fmt=trim(fmt3)) '             ', delta_tf_bm_aux(n)
 end do
+
+#endif
+
+#if (FLOATING_ICE_BASAL_MELTING==7)
+#if (defined(SLOPE_MEAN_ICE_DRAFT))
+write(10, fmt=trim(fmt3)) 'SLOPE_MEAN_ICE_DRAFT =', SLOPE_MEAN_ICE_DRAFT
+#endif
+#endif
+
 write(10, fmt=trim(fmt1)) 'TF_BM_PRESENT_FILE = '//TF_BM_PRESENT_FILE
 write(10, fmt=trim(fmt1)) 'TF_BM_DIR   = '//TF_BM_DIR
 write(10, fmt=trim(fmt1)) 'TF_BM_FILES = '//TF_BM_FILES
@@ -2224,7 +2294,19 @@ write(10, fmt=trim(fmt2)) 'TF_BM_TIME_MAX = ', TF_BM_TIME_MAX
 write(10, fmt=trim(fmt3)) 'ZMIN_TF_BM =',  ZMIN_TF_BM
 write(10, fmt=trim(fmt2)) 'NZ_TF_BM   = ', NZ_TF_BM
 write(10, fmt=trim(fmt3)) 'DZ_TF_BM   =',  DZ_TF_BM
+
+#if (FLOATING_ICE_BASAL_MELTING==7)
+write(10, fmt=trim(fmt1)) 'SO_BM_PRESENT_FILE = '//SO_BM_PRESENT_FILE
+write(10, fmt=trim(fmt1)) 'SO_BM_DIR   = '//SO_BM_DIR
+write(10, fmt=trim(fmt1)) 'SO_BM_FILES = '//SO_BM_FILES
+write(10, fmt=trim(fmt2)) 'SO_BM_TIME_MIN = ', SO_BM_TIME_MIN
+write(10, fmt=trim(fmt2)) 'SO_BM_TIME_MAX = ', SO_BM_TIME_MAX
+write(10, fmt=trim(fmt3)) 'ZMIN_SO_BM =',  ZMIN_SO_BM
+write(10, fmt=trim(fmt2)) 'NZ_SO_BM   = ', NZ_SO_BM
+write(10, fmt=trim(fmt3)) 'DZ_SO_BM   =',  DZ_SO_BM
+#endif
 write(10, fmt=trim(fmt1)) ' '
+
 #endif
 
 #if (defined(ANT) && defined(INITMIP_BMB_ANOM_FILE))
@@ -2257,6 +2339,9 @@ if ( (trim(adjustl(LARMIP_REGIONS_FILE)) /= 'none') &
    write(10, fmt=trim(fmt3)) 'LARMIP_QBM_ANOM_3 =', larmip_qbm_anom_aux(3)
    write(10, fmt=trim(fmt3)) 'LARMIP_QBM_ANOM_4 =', larmip_qbm_anom_aux(4)
    write(10, fmt=trim(fmt3)) 'LARMIP_QBM_ANOM_5 =', larmip_qbm_anom_aux(5)
+#if (defined(TIME_RAMP_UP_LARMIP))
+   write(10, fmt=trim(fmt3)) 'TIME_RAMP_UP_LARMIP =', TIME_RAMP_UP_LARMIP
+#endif
    write(10, fmt=trim(fmt1)) ' '
 end if
 #endif
@@ -2605,7 +2690,7 @@ mean_accum = MEAN_ACCUM*(1.0e-03_dp*sec2year)*(RHO_W/RHO)
 
 !-------- Read file defining the regions for the sliding laws --------
 
-#if (!defined(N_SLIDE_REGIONS) || N_SLIDE_REGIONS<=1)
+#if (!defined(N_SLIDE_REGIONS) || N_SLIDE_REGIONS<=1 || N_SLIDE_REGIONS>=9999)
 
 n_slide_region = 1
 
@@ -2626,9 +2711,11 @@ n_slide_region = nint(field2d_aux)
 
 n_bm_region = 0   ! initialization
 
-#if (FLOATING_ICE_BASAL_MELTING==6)
+#if (FLOATING_ICE_BASAL_MELTING==6 || FLOATING_ICE_BASAL_MELTING==7 || FLOATING_ICE_BASAL_MELTING==8)
 
 !  ------ Read file defining the regions for ice shelf basal melting
+
+#if (FLOATING_ICE_BASAL_MELTING==6 || FLOATING_ICE_BASAL_MELTING==7)
 
 #if (!defined(N_BM_REGIONS) || N_BM_REGIONS<=1)
 
@@ -2645,7 +2732,41 @@ call read_2d_input(filename_with_path, &
 
 n_bm_region = nint(field2d_aux)
 
+if ( .not.((minval(n_bm_region)==1) &
+           .and. &
+           (maxval(n_bm_region)==N_BM_REGIONS)) ) then
+
+   if ( (minval(n_bm_region)==0) &
+        .and. &
+        (maxval(n_bm_region)==(N_BM_REGIONS-1)) ) then
+
+      n_bm_region = n_bm_region + 1
+
+      warningmsg = ' >>> sico_init:' &
+                 //         end_of_line &
+                 //'        Region numbers in ''n_bm_region'' run from' &
+                 //         end_of_line &
+                 //'        0 to (N_BM_REGIONS-1).' &
+                 //         end_of_line &
+                 //'        Corrected to interval [1, N_BM_REGIONS].'
+      call warning(warningmsg)
+
+   else
+
+      errormsg = ' >>> sico_init:' &
+               //         end_of_line &
+               //'        Range of region numbers in ''n_bm_region'' wrong.' &
+               //         end_of_line &
+               //'        Must be between 1 and N_BM_REGIONS!'
+      call error(errormsg)
+
+   end if
+
+end if
+
 #endif
+
+#endif  /* (FLOATING_ICE_BASAL_MELTING==6 || FLOATING_ICE_BASAL_MELTING==7) */
 
 !  ------ Read file with the present-day thermal forcing data of the ocean
 
@@ -2663,10 +2784,33 @@ if (ios /= nf90_noerr) then
    call error(errormsg)
 end if
 
-call check( nf90_inq_varid(ncid, 'z', ncv) )
+istat = nf90_inq_varid(ncid, 'z', ncv)
+if (istat /= nf90_noerr) then
+   errormsg = ' >>> sico_init: Error when inquiring the variable' &
+            //                 end_of_line &
+            //'                for the vertical coordinate' &
+            //                 end_of_line &
+            //'                for the present-day thermal forcing' &
+            //                 end_of_line &
+            //'                of the ocean!'
+   call error(errormsg)
+end if
+
 call check( nf90_get_var(ncid, ncv, z_tf_bm_present) )
 
-call check( nf90_inq_varid(ncid, 'thermal_forcing', ncv) )
+istat1 = nf90_inq_varid(ncid, 'thermal_forcing', ncv)
+if (istat1 /= nf90_noerr) then
+   istat2 = nf90_inq_varid(ncid, 'tf', ncv)
+   if (istat2 /= nf90_noerr) then
+      errormsg = ' >>> sico_init: Error when inquiring the variable' &
+               //                 end_of_line &
+               //'                for the present-day thermal forcing' &
+            //                    end_of_line &
+            //'                   of the ocean!'
+      call error(errormsg)
+   end if
+end if
+
 call check( nf90_get_var(ncid, ncv, tf_bm_present_aux) )
 
 call check( nf90_close(ncid) )
@@ -2677,12 +2821,18 @@ if ( (z_tf_bm_present(0) < eps_dp).and.(z_tf_bm_present(NZ_TF_BM) < eps_dp) ) &
 do i=0, IMAX
 do j=0, JMAX
 do n=0, NZ_TF_BM
-   if (isnan(tf_bm_present_aux(i,j,n))) then
-      tf_bm_present(n,j,i) = no_value_neg_2
-   else
-      tf_bm_present(n,j,i) = tf_bm_present_aux(i,j,n)
-                             ! swap indices -> SICOPOLIS standard
-   end if
+
+   tf_bm_present(n,j,i) = tf_bm_present_aux(i,j,n)
+                          ! swap indices -> SICOPOLIS standard
+
+   if (tf_bm_present(n,j,i) > r_no_value_pos_1) &
+      tf_bm_present(n,j,i) = r_no_value_neg_2
+
+   if (isnan(tf_bm_present(n,j,i))) &
+      tf_bm_present(n,j,i) = r_no_value_neg_2
+         !%% \!/ 'isnan' checks don't work reliably
+         !%%     when using aggressive maths optimization \!/
+
 end do
 end do
 end do
@@ -2706,7 +2856,156 @@ if (.not.(approx_equal(z_tf_bm_present(NZ_TF_BM)-z_tf_bm_present(0), &
    call error(errormsg)
 end if
 
-#endif   /* (FLOATING_ICE_BASAL_MELTING==6) */
+!  ------ Read file with the present-day salinity data of the ocean
+
+#if (FLOATING_ICE_BASAL_MELTING==7)
+
+filename_with_path = trim(IN_PATH)//'/'//trim(ch_domain_short)//'/'// &
+                     trim(SO_BM_PRESENT_FILE)
+
+ios = nf90_open(trim(filename_with_path), NF90_NOWRITE, ncid)
+
+if (ios /= nf90_noerr) then
+   errormsg = ' >>> sico_init: Error when opening the file' &
+            //                 end_of_line &
+            //'                for the present-day salinity data' &
+            //                 end_of_line &
+            //'                of the ocean!'
+   call error(errormsg)
+end if
+
+istat = nf90_inq_varid(ncid, 'z', ncv)
+if (istat /= nf90_noerr) then
+   errormsg = ' >>> sico_init: Error when inquiring the variable' &
+            //                 end_of_line &
+            //'                for the vertical coordinate' &
+            //                 end_of_line &
+            //'                for the present-day salinity' &
+            //                 end_of_line &
+            //'                of the ocean!'
+   call error(errormsg)
+end if
+
+call check( nf90_get_var(ncid, ncv, z_so_bm_present) )
+
+istat1 = nf90_inq_varid(ncid, 'salinity', ncv)
+if (istat1 /= nf90_noerr) then
+   istat2 = nf90_inq_varid(ncid, 'so', ncv)
+   if (istat2 /= nf90_noerr) then
+      errormsg = ' >>> sico_init: Error when inquiring the variable' &
+               //                 end_of_line &
+               //'                for the present-day salinity' &
+            //                    end_of_line &
+            //'                   of the ocean!'
+      call error(errormsg)
+   end if
+end if
+
+call check( nf90_get_var(ncid, ncv, so_bm_present_aux) )
+
+call check( nf90_close(ncid) )
+
+if ( (z_so_bm_present(0) < eps_dp).and.(z_so_bm_present(NZ_SO_BM) < eps_dp) ) &
+   z_so_bm_present = -z_so_bm_present   ! ensure positive depth values
+
+do i=0, IMAX
+do j=0, JMAX
+do n=0, NZ_SO_BM
+
+   so_bm_present(n,j,i) = so_bm_present_aux(i,j,n)
+                          ! swap indices -> SICOPOLIS standard
+
+   if ( (so_bm_present(n,j,i) > r_no_value_pos_2) &
+        .or. &
+        (so_bm_present(n,j,i) < 0.0_dp) ) then
+      so_bm_present(n,j,i) = so_bm_default
+   end if
+
+end do
+end do
+end do
+
+if (.not.(approx_equal(z_so_bm_present(0), ZMIN_SO_BM, eps_sp_dp))) then
+   errormsg = ' >>> sico_init: Inconsistency between' &
+            //         end_of_line &
+            //'        read z_so_bm data' &
+            //         end_of_line &
+            //'        and parameter ZMIN_SO_BM!'
+   call error(errormsg)
+end if
+
+if (.not.(approx_equal(z_so_bm_present(NZ_SO_BM)-z_so_bm_present(0), &
+                       NZ_SO_BM*DZ_SO_BM, eps_sp_dp))) then
+   errormsg = ' >>> sico_init: Inconsistency between' &
+            //         end_of_line &
+            //'        read z_so_bm data' &
+            //         end_of_line &
+            //'        and parameters NZ_SO_BM, DZ_SO_BM!'
+   call error(errormsg)
+end if
+
+#endif   /* (FLOATING_ICE_BASAL_MELTING==7) */
+
+#endif   /* (FLOATING_ICE_BASAL_MELTING==6 || FLOATING_ICE_BASAL_MELTING==7 || FLOATING_ICE_BASAL_MELTING==8) */
+
+!-------- Frontal melting --------
+
+n_sgd_region = 0   ! initialization
+
+#if (FRONTAL_MELTING==1)
+
+!  ------ Read file defining the regions for subglacial discharge
+
+#if (!defined(N_SGD_REGIONS) || N_SGD_REGIONS<=1)
+
+n_sgd_region = 1
+
+#else
+
+filename_with_path = trim(IN_PATH)//'/'//trim(ch_domain_short)//'/'// &
+                     trim(SGD_REGIONS_FILE)
+
+call read_2d_input(filename_with_path, &
+                   ch_var_name='n_sgd_region', n_var_type=2, n_ascii_header=6, &
+                   field2d_r=field2d_aux)
+
+n_sgd_region = nint(field2d_aux)
+
+if ( .not.((minval(n_sgd_region)==1) &
+           .and. &
+           (maxval(n_sgd_region)==N_SGD_REGIONS)) ) then
+
+   if ( (minval(n_sgd_region)==0) &
+        .and. &
+        (maxval(n_sgd_region)==(N_SGD_REGIONS-1)) ) then
+
+      n_sgd_region = n_sgd_region + 1
+
+      warningmsg = ' >>> sico_init:' &
+                 //         end_of_line &
+                 //'        Region numbers in ''n_sgd_region'' run from' &
+                 //         end_of_line &
+                 //'        0 to (N_SGD_REGIONS-1).' &
+                 //         end_of_line &
+                 //'        Corrected to interval [1, N_SGD_REGIONS].'
+      call warning(warningmsg)
+
+   else
+
+      errormsg = ' >>> sico_init:' &
+               //         end_of_line &
+               //'        Range of region numbers in ''n_sgd_region'' wrong.' &
+               //         end_of_line &
+               //'        Must be between 1 and N_SGD_REGIONS!'
+      call error(errormsg)
+
+   end if
+
+end if
+
+#endif
+
+#endif   /* (FRONTAL_MELTING==1) */
 
 !-------- Reading of the prescribed target topography --------
 
@@ -2979,9 +3278,9 @@ end if
 
 #endif
 
-!-------- Reading of ISMIP6 SMB and BMB anomaly data --------
+!-------- Reading of ISMIP6/7 SMB and BMB anomaly data --------
 
-!  ------ Antarctica or Greenland: SMB (InitMIP)
+!  ------ Antarctica or Greenland: SMB (ISMIP6 InitMIP)
 
 #if (defined(ANT) || defined(GRL))
 
@@ -2995,7 +3294,7 @@ if (flag_initmip_asmb) then
    if (ios /= nf90_noerr) then
       errormsg = ' >>> sico_init: Error when opening the file' &
                //                 end_of_line &
-               //'                for the ISMIP6 SMB anomaly data!'
+               //'                for the ISMIP6 InitMIP SMB anomaly data!'
       call error(errormsg)
    end if
 
@@ -3022,7 +3321,7 @@ end if
 
 #endif
 
-!  ------ Antarctica only: BMB (InitMIP)
+!  ------ Antarctica only: BMB (ISMIP6 InitMIP)
 
 #if (defined(ANT))
 
@@ -3036,7 +3335,7 @@ if (flag_initmip_abmb) then
    if (ios /= nf90_noerr) then
       errormsg = ' >>> sico_init: Error when opening the file' &
                //                 end_of_line &
-               //'                for the ISMIP6 BMB anomaly data!'
+               //'                for the ISMIP6 InitMIP BMB anomaly data!'
       call error(errormsg)
    end if
 
@@ -3058,7 +3357,7 @@ end if
 
 #endif
 
-!  ------ Antarctica only: BMB (LARMIP)
+!  ------ Antarctica only: BMB (ISMIP6/7 LARMIP)
 
 #if (defined(ANT))
 
@@ -3295,71 +3594,6 @@ flex_rig_lith = field2d_aux
 #elif (REBOUND==0 || REBOUND==1)
 
 flex_rig_lith = 0.0_dp   ! dummy values
-
-#endif
-
-!-------- Antarctica only:
-!         Reading of the reference ice thickness for the
-!                                  ice-shelf collapse masks --------
-
-#if (defined(ANT) && ICE_SHELF_COLLAPSE_MASK==1)
-
-filename_with_path = trim(IN_PATH)//'/'//trim(ch_domain_short)// &
-                                   '/'//trim(ICE_SHELF_COLLAPSE_MASK_H_REF_FILE)
-
-ios = nf90_open(trim(filename_with_path), NF90_NOWRITE, ncid)
-
-if (ios /= nf90_noerr) then
-   errormsg = ' >>> sico_init: Error when opening the file' &
-            //                 end_of_line &
-            //'                for the reference ice thickness' &
-            //                 end_of_line &
-            //'                for the ice-shelf collapse masks!'
-   call error(errormsg)
-end if
-
-call check( nf90_inq_varid(ncid, 'H', ncv) )
-call check( nf90_get_var(ncid, ncv, H_ref_retreat_conv) )
-
-call check( nf90_close(ncid) )
-
-do i=0, IMAX
-do j=0, JMAX
-   H_ref_retreat(j,i) = max(H_ref_retreat_conv(i,j), 0.0_dp)
-end do
-end do
-
-#endif
-
-!-------- Greenland only:
-!         Reading of the reference ice thickness for the retreat masks --------
-
-#if (defined(GRL) && RETREAT_MASK==1)
-
-filename_with_path = trim(IN_PATH)//'/'//trim(ch_domain_short)// &
-                                   '/'//trim(RETREAT_MASK_H_REF_FILE)
-
-ios = nf90_open(trim(filename_with_path), NF90_NOWRITE, ncid)
-
-if (ios /= nf90_noerr) then
-   errormsg = ' >>> sico_init: Error when opening the file' &
-            //                 end_of_line &
-            //'                for the reference ice thickness' &
-            //                 end_of_line &
-            //'                for the retreat masks!'
-   call error(errormsg)
-end if
-
-call check( nf90_inq_varid(ncid, 'H', ncv) )
-call check( nf90_get_var(ncid, ncv, H_ref_retreat_conv) )
-
-call check( nf90_close(ncid) )
-
-do i=0, IMAX
-do j=0, JMAX
-   H_ref_retreat(j,i) = max(H_ref_retreat_conv(i,j), 0.0_dp)
-end do
-end do
 
 #endif
 
@@ -3762,9 +3996,18 @@ call calc_el(load_ice_water, dxi, deta)
 
 #endif /* ALLOW_{NODIFF,GRDCHK,TAPENADE} */
 
-!-------- Initial velocities --------
+!-------- Auxiliary temperature quantities --------
 
 call calc_temp_melt()
+
+#if (!(ANF_DAT==3) || defined(LEGACY_RESTART))
+call calc_temp_bas()
+call calc_temp_bas_grad(dzeta_c, dzeta_t)
+call calc_temp_mean(dzeta_c, dzeta_t)
+#endif
+
+!-------- Initial velocities --------
+
 call flag_update_gf_gl_cf()
 call calc_vxy_b_init()
 call calc_dzs_dxy_aux(dxi, deta)
@@ -3928,6 +4171,8 @@ call calc_vz_static()
 errormsg = ' >>> sico_init: DYNAMICS must be between 0 and 3!'
 call error(errormsg)
 #endif
+
+call calc_q_gl(dxi, deta)
 
 #endif /* (!(ANF_DAT==3) || defined(LEGACY_RESTART)) */ /* ALLOW_{NODIFF,GRDCHK,TAPENADE} */
 
@@ -5141,6 +5386,32 @@ end do
 
 mask_old = mask
 
+!-------- Fractional ice cover --------
+
+sftgif = 0.0_dp
+
+do i=0, IMAX
+do j=0, JMAX
+   if ( (mask(j,i)==0).or.(mask(j,i)==3) ) sftgif(j,i) = 1.0_dp
+end do
+end do
+
+sftgrf = 0.0_dp
+
+do i=0, IMAX
+do j=0, JMAX
+   if (mask(j,i)==0) sftgrf(j,i) = 1.0_dp
+end do
+end do
+
+sftflf = 0.0_dp
+
+do i=0, IMAX
+do j=0, JMAX
+   if (mask(j,i)==3) sftflf(j,i) = 1.0_dp
+end do
+end do
+
 !-------- Geographic coordinates, metric tensor,
 !                                 gradients of the topography --------
 
@@ -5373,6 +5644,32 @@ end do
 end do
 
 mask_old = mask
+
+!-------- Fractional ice cover --------
+
+sftgif = 0.0_dp
+
+do i=0, IMAX
+do j=0, JMAX
+   if ( (mask(j,i)==0).or.(mask(j,i)==3) ) sftgif(j,i) = 1.0_dp
+end do
+end do
+
+sftgrf = 0.0_dp
+
+do i=0, IMAX
+do j=0, JMAX
+   if (mask(j,i)==0) sftgrf(j,i) = 1.0_dp
+end do
+end do
+
+sftflf = 0.0_dp
+
+do i=0, IMAX
+do j=0, JMAX
+   if (mask(j,i)==3) sftflf(j,i) = 1.0_dp
+end do
+end do
 
 !-------- Geographic coordinates, metric tensor,
 !                                 gradients of the topography --------
@@ -5660,6 +5957,44 @@ dxi  = DLAMBDA *deg2rad
 deta = DPHI    *deg2rad
 
 #endif
+
+!-------- Fractional ice cover (if undefined) --------
+
+if (sftgif(0,0) < -eps) then   ! 'sftgif' undefined
+
+   sftgif = 0.0_dp
+
+   do i=0, IMAX
+   do j=0, JMAX
+      if ( (mask(j,i)==0).or.(mask(j,i)==3) ) sftgif(j,i) = 1.0_dp
+   end do
+   end do
+
+end if
+
+if (sftgrf(0,0) < -eps) then   ! 'sftgrf' undefined
+
+   sftgrf = 0.0_dp
+
+   do i=0, IMAX
+   do j=0, JMAX
+      if (mask(j,i)==0) sftgrf(j,i) = 1.0_dp
+   end do
+   end do
+
+end if
+
+if (sftflf(0,0) < -eps) then   ! 'sftflf' undefined
+
+   sftflf = 0.0_dp
+
+   do i=0, IMAX
+   do j=0, JMAX
+      if (mask(j,i)==3) sftflf(j,i) = 1.0_dp
+   end do
+   end do
+
+end if
 
 !-------- Geographic coordinates, metric tensor,
 !                                 gradients of the topography --------

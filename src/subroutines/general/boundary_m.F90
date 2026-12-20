@@ -2,8 +2,8 @@
 !
 !  Module :  b o u n d a r y _ m
 !
-!! Computation of the surface temperature (must be less than 0 degC)
-!! and of the accumulation-ablation function.
+!! Computation of the surface temperature (must be < 0 degC),
+!! the accumulation-ablation function (SMB), calving and frontal melting.
 !!
 !!##### Authors
 !!
@@ -29,8 +29,8 @@
 !+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 
 !-------------------------------------------------------------------------------
-!> Computation of the surface temperature (must be less than 0 degC)
-!! and of the accumulation-ablation function.
+!> Computation of the surface temperature (must be < 0 degC),
+!! the accumulation-ablation function (SMB), calving and frontal melting.
 !-------------------------------------------------------------------------------
 module boundary_m
 
@@ -51,8 +51,8 @@ contains
 
 !-------------------------------------------------------------------------------
 !> Main routine of boundary_m:
-!! Computation of the surface temperature (must be less than 0 degC)
-!! and of the accumulation-ablation function.
+!! Computation of the surface temperature (must be < 0 degC),
+!! the accumulation-ablation function (SMB), calving and frontal melting.
 !-------------------------------------------------------------------------------
 subroutine boundary(time, dtime, dxi, deta)
 
@@ -64,7 +64,7 @@ subroutine boundary(time, dtime, dxi, deta)
   use nc_check_m
 
 #if ((MARGIN==2) && (MARINE_ICE_FORMATION==2) && (MARINE_ICE_CALVING==9))
-  use calving_m
+  use frontal_ablation_m
 #endif
 
 #if (defined(GRL) && DISC>0)
@@ -82,13 +82,16 @@ real(dp), intent(in) :: time, dtime, dxi, deta
 ! (defined as global variables in module sico_variables_m):
 !
 !    delta_ts, glac_index, z_mar,
-!    accum(j,i), runoff(j,i), as_perp(j,i), calving(j,i), temp_s(j,i)
+!    temp_s(j,i), accum(j,i), runoff(j,i), as_perp(j,i),
+!    calving(j,i), frontal_melting(j,i)
 
 integer(i4b) :: i, j, n
 integer(i4b) :: i_gr, i_kl
 integer(i4b) :: n_year_CE
 integer(i4b) :: n_hemisphere
 integer(i4b) :: ios
+integer(i4b), dimension(16) :: istat
+integer(i4b) :: n_sign_dsmb_dz
 real(dp), dimension(0:JMAX,0:IMAX) :: z_sl_old
 real(dp) :: z_sl_old_mean
 real(dp) :: z_sl_min, t1, t2, t3, t4, t5, t6
@@ -151,17 +154,17 @@ real(dp) :: target_topo_tau_inv
 real(dp) :: smb_no_ice
 #endif
 
+#if (FRONTAL_MELTING==1)
+integer(i4b)       :: n_year_CE_front_melt
+character(len= 16) :: ch_year_CE_front_melt
+character(len=256) :: filename_front_melt
+real(dp), dimension(0:IMAX,0:JMAX) :: sgd_conv, tf_conv
+#endif
+
 #if (defined(ANT) && ICE_SHELF_COLLAPSE_MASK==1)
 integer(i4b)       :: n_year_CE_isc
 character(len= 16) :: ch_year_CE_isc
 character(len=256) :: filename_isc
-real(dp), dimension(0:IMAX,0:JMAX) :: r_mask_retreat_conv
-#endif
-
-#if (defined(GRL) && RETREAT_MASK==1)
-integer(i4b)       :: n_year_CE_rtr
-character(len= 16) :: ch_year_CE_rtr
-character(len=256) :: filename_rtr
 real(dp), dimension(0:IMAX,0:JMAX) :: r_mask_retreat_conv
 #endif
 
@@ -212,6 +215,8 @@ glac_index = 0.0_dp
 z_sl       = 0.0_dp
 dzsl_dtau  = 0.0_dp
 z_mar      = 0.0_dp
+
+istat = 0
 
 !-------- Surface-temperature deviation from present values --------
 
@@ -304,6 +309,13 @@ end if
 
 #elif (TSURFACE==6 && ACCSURFACE==6 && ABLSURFACE==6)
 
+if (TEMP_SMB_ANOM_TIME_MIN > TEMP_SMB_ANOM_TIME_MAX) then
+   errormsg = ' >>> boundary:' &
+            //         end_of_line &
+            //'        TEMP_SMB_ANOM_TIME_MIN > TEMP_SMB_ANOM_TIME_MAX!'
+   call error(errormsg)
+end if
+
 n_year_CE_surf_clim = n_year_CE
 
 if (n_year_CE_surf_clim < TEMP_SMB_ANOM_TIME_MIN) then
@@ -338,7 +350,28 @@ if ( firstcall%boundary &
          call error(errormsg)
       end if
 
-      call check( nf90_inq_varid(ncid, 'aST', ncv), thisroutine )
+      istat(1) = nf90_inq_varid(ncid, 'aST', ncv)
+      if (istat(1) /= nf90_noerr) then
+         istat(2) = nf90_inq_varid(ncid, 'tas-anomaly', ncv)
+         if (istat(2) /= nf90_noerr) then
+            istat(3) = nf90_inq_varid(ncid, 'ts-anomaly', ncv)
+            if (istat(3) /= nf90_noerr) then
+               istat(4) = nf90_inq_varid(ncid, 'tas', ncv)
+               if (istat(4) /= nf90_noerr) then
+                  istat(5) = nf90_inq_varid(ncid, 'ts', ncv)
+                  if (istat(5) /= nf90_noerr) then
+                     errormsg = ' >>> boundary: Error when inquiring' &
+                              //              ' the variable' &
+                              //                end_of_line &
+                              //'               for the surface-temperature' &
+                              //              ' anomaly!'
+                     call error(errormsg)
+                  end if
+               end if
+            end if
+         end if
+      end if
+
       call check( nf90_get_var(ncid, ncv, temp_maat_anom_conv), thisroutine )
 
       call check( nf90_close(ncid), thisroutine )
@@ -372,11 +405,27 @@ if ( firstcall%boundary &
          if (ios /= nf90_noerr) then
             errormsg = ' >>> boundary: Error when opening the file' &
                      //                end_of_line &
-                     //'        for the surface-temperature vertical gradient!'
+                     //'               for the surface-temperature' &
+                     //              ' vertical gradient!'
             call error(errormsg)
          end if
 
-         call check( nf90_inq_varid(ncid, 'dSTdz', ncv), thisroutine )
+         istat(1) = nf90_inq_varid(ncid, 'dSTdz', ncv)
+         if (istat(1) /= nf90_noerr) then
+            istat(2) = nf90_inq_varid(ncid, 'dtasdz', ncv)
+            if (istat(2) /= nf90_noerr) then
+               istat(3) = nf90_inq_varid(ncid, 'dtsdz', ncv)
+               if (istat(3) /= nf90_noerr) then
+                  errormsg = ' >>> boundary: Error when inquiring' &
+                           //              ' the variable' &
+                           //                end_of_line &
+                           //'               for the surface-temperature' &
+                           //              ' vertical gradient!'
+                  call error(errormsg)
+               end if
+            end if
+         end if
+
          call check( nf90_get_var(ncid, ncv, dtemp_maat_dz_conv), thisroutine )
 
          call check( nf90_close(ncid), thisroutine )
@@ -416,7 +465,21 @@ if ( firstcall%boundary &
          call error(errormsg)
       end if
 
-      call check( nf90_inq_varid(ncid, 'aSMB', ncv), thisroutine )
+      istat(1) = nf90_inq_varid(ncid, 'aSMB', ncv)
+      if (istat(1) /= nf90_noerr) then
+         istat(2) = nf90_inq_varid(ncid, 'acabf-anomaly', ncv)
+         if (istat(2) /= nf90_noerr) then
+            istat(3) = nf90_inq_varid(ncid, 'acabf', ncv)
+            if (istat(3) /= nf90_noerr) then
+               errormsg = ' >>> boundary: Error when inquiring' &
+                        //              ' the variable' &
+                        //                end_of_line &
+                        //'               for the SMB anomaly!'
+               call error(errormsg)
+            end if
+         end if
+      end if
+
       call check( nf90_get_var(ncid, ncv, smb_anom_conv), thisroutine )
       call check( nf90_inquire_attribute(ncid, ncv, 'units', &
                                          len=n_smb_anom_unit_length) )
@@ -432,7 +495,7 @@ if ( firstcall%boundary &
                                        ! m/a ice equiv. -> m/s ice equiv.
       else
          errormsg = ' >>> boundary: ' &
-                       //'Unit of smb_anom_conv could not be determined!'
+                       //'Unit of ''smb_anom_conv'' could not be determined!'
          call error(errormsg)
       end if
 
@@ -443,6 +506,8 @@ if ( firstcall%boundary &
    end if
 
 !  ------ SMB vertical gradient
+
+   n_sign_dsmb_dz = 0   ! initialization
 
    if ( (trim(adjustl(dSMBdz_FILES)) /= 'none') &
         .and. &
@@ -469,7 +534,27 @@ if ( firstcall%boundary &
             call error(errormsg)
          end if
 
-         call check( nf90_inq_varid(ncid, 'dSMBdz', ncv), thisroutine )
+         istat(1) = nf90_inq_varid(ncid, 'dSMBdz', ncv)
+         if (istat(1) == nf90_noerr) then
+            n_sign_dsmb_dz = 1   ! mass gain counted as positive
+         else
+            istat(2) = nf90_inq_varid(ncid, 'dacabfdz', ncv)
+            if (istat(2) == nf90_noerr) then
+               n_sign_dsmb_dz = 1   ! mass gain counted as positive
+            else
+               istat(3) = nf90_inq_varid(ncid, 'dmrrodz', ncv)
+               if (istat(3) == nf90_noerr) then
+                  n_sign_dsmb_dz = -1   ! mass loss counted as positive
+               else
+                  errormsg = ' >>> boundary: Error when inquiring' &
+                           //              ' the variable' &
+                           //                end_of_line &
+                           //'               for the SMB vertical gradient!'
+                  call error(errormsg)
+               end if
+            end if
+         end if
+
          call check( nf90_get_var(ncid, ncv, dsmb_dz_conv), thisroutine )
          call check( nf90_inquire_attribute(ncid, ncv, 'units', &
                                             len=n_dsmb_dz_unit_length) )
@@ -493,7 +578,15 @@ if ( firstcall%boundary &
                                       ! [m/a ice equiv.]/m -> [m/s ice equiv.]/m
          else
             errormsg = ' >>> boundary: ' &
-                          //'Unit of dsmb_dz_conv could not be determined!'
+                          //'Unit of ''dsmb_dz_conv'' could not be determined!'
+            call error(errormsg)
+         end if
+
+         if ((n_sign_dsmb_dz == 1).or.(n_sign_dsmb_dz == -1)) then
+            dsmb_dz_conv = dsmb_dz_conv * real(n_sign_dsmb_dz,dp)
+         else
+            errormsg = ' >>> boundary: ' &
+                          //'Sign of ''dsmb_dz_conv'' not defined!'
             call error(errormsg)
          end if
 
@@ -515,10 +608,31 @@ if ( firstcall%boundary &
 
    do i=0, IMAX
    do j=0, JMAX
+
       temp_maat_anom(j,i) = temp_maat_anom_conv(i,j)
-      dtemp_maat_dz(j,i)  = dtemp_maat_dz_conv(i,j)
-      smb_anom(j,i)       = smb_anom_conv(i,j)
-      dsmb_dz(j,i)        = dsmb_dz_conv(i,j)
+      if ( (temp_maat_anom(j,i) > r_no_value_pos_1) &
+           .or. &
+           (temp_maat_anom(j,i) < r_no_value_neg_1) ) &
+         temp_maat_anom(j,i) = 0.0_dp
+
+      dtemp_maat_dz(j,i) = dtemp_maat_dz_conv(i,j)
+      if ( (dtemp_maat_dz(j,i) > r_no_value_pos_1) &
+           .or. &
+           (dtemp_maat_dz(j,i) < r_no_value_neg_1) ) &
+         dtemp_maat_dz(j,i) = 0.0_dp
+
+      smb_anom(j,i) = smb_anom_conv(i,j)
+      if ( (smb_anom(j,i) > r_no_value_pos_1) &
+           .or. &
+           (smb_anom(j,i) < r_no_value_neg_1) ) &
+         smb_anom(j,i) = 0.0_dp
+
+      dsmb_dz(j,i) = dsmb_dz_conv(i,j)
+      if ( (dsmb_dz(j,i) > r_no_value_pos_1) &
+           .or. &
+           (dsmb_dz(j,i) < r_no_value_neg_1) ) &
+         dsmb_dz(j,i) = 0.0_dp
+
    end do
    end do
 
@@ -543,7 +657,7 @@ end do
 if (n_cnt > 0) then
    delta_ts = delta_ts_sum/real(n_cnt,dp)
 else
-   delta_ts = no_value_neg_2
+   delta_ts = r_no_value_neg_2
 end if
 
 !  ------ Save value of n_year_CE_surf_clim
@@ -1666,20 +1780,174 @@ calving = calving + dis_perp
 
 #endif
 
+!-------- Frontal melting --------
+
+#if (FRONTAL_MELTING==0)
+
+frontal_melting     = 0.0_dp   ! no frontal melting
+frontal_melting_apl = 0.0_dp   ! no frontal melting
+
+#elif (FRONTAL_MELTING==1)
+
+if (SGD_TF_TIME_MIN > SGD_TF_TIME_MAX) then
+   errormsg = ' >>> boundary:' &
+            //         end_of_line &
+            //'        SGD_TF_TIME_MIN > SGD_TF_TIME_MAX!'
+   call error(errormsg)
+end if
+
+n_year_CE_front_melt = n_year_CE
+
+if (n_year_CE_front_melt < SGD_TF_TIME_MIN) then
+   n_year_CE_front_melt = SGD_TF_TIME_MIN
+else if (n_year_CE_front_melt > SGD_TF_TIME_MAX) then
+   n_year_CE_front_melt = SGD_TF_TIME_MAX
+end if
+
+if ( firstcall%boundary &
+     .or.(n_year_CE_front_melt /= n_year_CE_front_melt_save) ) then
+
+   write(ch_year_CE_front_melt, '(i0)') n_year_CE_front_melt
+
+!  ------ Subglacial discharge
+
+   if ( (trim(adjustl(SGD_FILES)) /= 'none') &
+        .and. &
+        (trim(adjustl(SGD_FILES)) /= 'None') &
+        .and. &
+        (trim(adjustl(SGD_FILES)) /= 'NONE') ) then
+
+      filename_front_melt = trim(SGD_TF_DIR)//'/'// &
+                            trim(SGD_SUBDIR)//'/'// &
+                            trim(SGD_FILES)//trim(ch_year_CE_front_melt)//'.nc'
+
+      ios = nf90_open(trim(filename_front_melt), NF90_NOWRITE, ncid)
+
+      if (ios /= nf90_noerr) then
+         errormsg = ' >>> boundary: Error when opening the file' &
+                  //                end_of_line &
+                  //'               for the subglacial discharge!'
+         call error(errormsg)
+      end if
+
+      istat(1) = nf90_inq_varid(ncid, 'sgd', ncv)
+
+      if (istat(1) /= nf90_noerr) then
+         errormsg = ' >>> boundary: Error when inquiring' &
+                  //              ' the variable' &
+                  //                end_of_line &
+                  //'               for the subglacial discharge!'
+         call error(errormsg)
+      end if
+
+      call check( nf90_get_var(ncid, ncv, sgd_conv), thisroutine )
+
+      call check( nf90_close(ncid), thisroutine )
+
+   else
+
+      sgd_conv = 0.0_dp
+
+   end if
+
+!  ------ Ocean thermal forcing
+
+   if ( (trim(adjustl(TF_FILES)) /= 'none') &
+        .and. &
+        (trim(adjustl(TF_FILES)) /= 'None') &
+        .and. &
+        (trim(adjustl(TF_FILES)) /= 'NONE') ) then
+
+      filename_front_melt = trim(SGD_TF_DIR)//'/'// &
+                            trim(TF_SUBDIR)//'/'// &
+                            trim(TF_FILES)//trim(ch_year_CE_front_melt)//'.nc'
+
+      ios = nf90_open(trim(filename_front_melt), NF90_NOWRITE, ncid)
+
+      if (ios /= nf90_noerr) then
+         errormsg = ' >>> boundary: Error when opening the file' &
+                  //                end_of_line &
+                  //'               for the ocean thermal forcing!'
+         call error(errormsg)
+      end if
+
+      istat(1) = nf90_inq_varid(ncid, 'tf', ncv)
+
+      if (istat(1) /= nf90_noerr) then
+         errormsg = ' >>> boundary: Error when inquiring' &
+                  //              ' the variable' &
+                  //                end_of_line &
+                  //'               for the ocean thermal forcing!'
+         call error(errormsg)
+      end if
+
+      call check( nf90_get_var(ncid, ncv, tf_conv), thisroutine )
+
+      call check( nf90_close(ncid), thisroutine )
+
+   else
+
+      tf_conv = 0.0_dp
+
+   end if
+
+!  ------ Conversion of all data
+
+   do i=0, IMAX
+   do j=0, JMAX
+
+      sgd(j,i) = sgd_conv(i,j)
+
+      if ( (sgd(j,i) > r_no_value_pos_1) &
+           .or. &
+           (sgd(j,i) < 0.0_dp) ) &
+         sgd(j,i) = 0.0_dp
+
+      tf(j,i) = tf_conv(i,j)
+
+      if ( (tf(j,i) > r_no_value_pos_1) &
+           .or. &
+           (tf(j,i) < 0.0_dp) ) &
+         tf(j,i) = 0.0_dp
+
+   end do
+   end do
+
+end if
+
+!  ------ Save value of n_year_CE_front_melt
+
+n_year_CE_front_melt_save = n_year_CE_front_melt
+
+#else
+
+errormsg = ' >>> boundary: FRONTAL_MELTING must be either 0 or 1!'
+call error(errormsg)
+
+#endif
+
 !-------- Antarctica only: Ice-shelf collapse mask --------
 
 #if (defined(ANT) && ICE_SHELF_COLLAPSE_MASK==1)
+
+if (ICE_SHELF_COLLAPSE_MASK_TIME_MIN > ICE_SHELF_COLLAPSE_MASK_TIME_MAX) then
+   errormsg = ' >>> boundary:' &
+            //         end_of_line &
+            //'        ICE_SHELF_COLLAPSE_MASK_TIME_MIN' &
+            //     ' > ICE_SHELF_COLLAPSE_MASK_TIME_MAX!'
+   call error(errormsg)
+end if
 
 n_year_CE_isc = n_year_CE
 
 if (n_year_CE_isc > ICE_SHELF_COLLAPSE_MASK_TIME_MAX) &
                        n_year_CE_isc = ICE_SHELF_COLLAPSE_MASK_TIME_MAX
 
-if (firstcall%boundary) r_mask_retreat = 1.0_dp   ! initialization
+if (firstcall%boundary) r_mask_retreat = 0.0_dp   ! initialization
 
 if (n_year_CE_isc < ICE_SHELF_COLLAPSE_MASK_TIME_MIN) then
 
-   r_mask_retreat = 1.0_dp
+   r_mask_retreat = 0.0_dp
 
 else if (n_year_CE_isc /= n_year_CE_isc_save) then
 
@@ -1705,66 +1973,14 @@ else if (n_year_CE_isc /= n_year_CE_isc_save) then
 
    do i=0, IMAX
    do j=0, JMAX
-      r_mask_retreat(j,i) = 1.0_dp - r_mask_retreat_conv(i,j)
-                                    ! swap 0 <-> 1
-      r_mask_retreat(j,i) = max(min(r_mask_retreat(j,i), 1.0_dp), 0.0_dp)
-                                    ! constrain to interval [0,1]
+      r_mask_retreat(j,i) = max(min(r_mask_retreat_conv(i,j), 1.0_dp), 0.0_dp)
+                            ! constrain to interval [0,1]
    end do
    end do
 
 end if
 
 n_year_CE_isc_save = n_year_CE_isc
-
-#endif
-
-!-------- Greenland only: Retreat mask due to oceanic forcing --------
-
-#if (defined(GRL) && RETREAT_MASK==1)
-
-n_year_CE_rtr = n_year_CE
-
-if (n_year_CE_rtr > RETREAT_MASK_TIME_MAX) &
-                       n_year_CE_rtr = RETREAT_MASK_TIME_MAX
-
-if (firstcall%boundary) r_mask_retreat = 1.0_dp   ! initialization
-
-if (n_year_CE_rtr < RETREAT_MASK_TIME_MIN) then
-
-   r_mask_retreat = 1.0_dp
-
-else if (n_year_CE_rtr /= n_year_CE_rtr_save) then
-
-   write(ch_year_CE_rtr, '(i0)') n_year_CE_rtr
-
-   filename_rtr = trim(RETREAT_MASK_DIR)//'/'// &
-                  trim(RETREAT_MASK_FILES)// &
-                  trim(ch_year_CE_rtr)//'.nc'
-
-   ios = nf90_open(trim(filename_rtr), NF90_NOWRITE, ncid)
-
-   if (ios /= nf90_noerr) then
-      errormsg = ' >>> boundary: Error when opening the file for the' &
-               //                end_of_line &
-               //'               retreat mask due to oceanic forcing!'
-      call error(errormsg)
-   end if
-
-   call check( nf90_inq_varid(ncid, 'sftgif', ncv), thisroutine )
-   call check( nf90_get_var(ncid, ncv, r_mask_retreat_conv), thisroutine )
-
-   call check( nf90_close(ncid), thisroutine )
-
-   do i=0, IMAX
-   do j=0, JMAX
-      r_mask_retreat(j,i) = max(min(r_mask_retreat_conv(i,j), 1.0_dp), 0.0_dp)
-                                    ! constrain to interval [0,1]
-   end do
-   end do
-
-end if
-
-n_year_CE_rtr_save = n_year_CE_rtr
 
 #endif
 

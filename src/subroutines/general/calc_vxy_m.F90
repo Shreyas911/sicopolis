@@ -45,7 +45,8 @@ module calc_vxy_m
 
   private
   public :: calc_vxy_b_init, calc_dzs_dxy_aux, &
-            calc_vxy_b_sia, calc_vxy_sia, calc_vxy_static, calc_vxy_ssa
+            calc_vxy_b_sia, calc_vxy_sia, calc_vxy_static, calc_vxy_ssa, &
+            calc_q_gl
 
 contains
 
@@ -54,28 +55,40 @@ contains
 !-------------------------------------------------------------------------------
 subroutine calc_vxy_b_init()
 
+use read_m, only : read_2d_input
+
 implicit none
 
 integer(i4b) :: i, j, m, n
 integer(i4b) :: n_slide_regions
 integer(i4b) :: i_f, j_f, n_filter
 
-#if (!defined(N_SLIDE_REGIONS) || N_SLIDE_REGIONS<=1)
+#if (!defined(N_SLIDE_REGIONS) || N_SLIDE_REGIONS<=1 || SLIDE_LAW==0)
 real(dp) :: p_weert_aux(1)
 real(dp) :: q_weert_aux(1)
 real(dp) :: c_slide_aux(1)
 real(dp) :: gamma_slide_aux(1)
 real(dp) :: gamma_slide_inv_aux(1)
-#else
+#elif (N_SLIDE_REGIONS<9999)
 real(dp) :: p_weert_aux(N_SLIDE_REGIONS)
 real(dp) :: q_weert_aux(N_SLIDE_REGIONS)
 real(dp) :: c_slide_aux(N_SLIDE_REGIONS)
 real(dp) :: gamma_slide_aux(N_SLIDE_REGIONS)
 real(dp) :: gamma_slide_inv_aux(N_SLIDE_REGIONS)
+#else
+real(dp) :: p_weert_aux(1)
+real(dp) :: q_weert_aux(1)
+real(dp) :: c_slide_aux(1)
+real(dp) :: gamma_slide_aux(1)
+real(dp) :: gamma_slide_inv_aux(1)
 #endif
 
+real(dp) :: c_slide_aux_2d(0:JMAX,0:IMAX)
+
+character(len=256) :: filename_with_path
+
 real(dp) :: tau_b_scale, N_b_scale, v_b_scale
-logical  :: flag_c_slide_dimless
+logical  :: flag_c_slide_dimless, flag_c_slide_dimless_file
 
 real(dp) :: dx
 real(dp) :: filter_width, sigma_filter
@@ -84,24 +97,69 @@ real(dp), dimension(0:JMAX,0:IMAX) :: c_slide_smoothed
 
 !-------- Sliding-law coefficients --------
 
-#if (!defined(N_SLIDE_REGIONS) || N_SLIDE_REGIONS<=1)
+#if (!defined(N_SLIDE_REGIONS) || N_SLIDE_REGIONS<=1 || SLIDE_LAW==0)
 n_slide_regions = 1
-#else
+#elif (N_SLIDE_REGIONS<9999)
 n_slide_regions = N_SLIDE_REGIONS
+#else
+n_slide_regions = 1
 #endif
 
 #if (SLIDE_LAW==0)
+
+flag_c_slide_dimless      = .false.
+flag_c_slide_dimless_file = .false.
 
 p_weert_aux = 1.0_dp
 q_weert_aux = 0.0_dp
 c_slide_aux = 0.0_dp   ! no-slip
 gamma_slide_aux = 1.0_dp
-flag_c_slide_dimless = .false.
 tau_b_scale = 1.0_dp   ! dummy value
 N_b_scale   = 1.0_dp   ! dummy value
 v_b_scale   = 1.0_dp   ! dummy value
 
+c_slide_aux_2d = r_no_value_pos_1  ! dummy value
+
 #elif (SLIDE_LAW==1)
+
+#if (N_SLIDE_REGIONS>=9999)
+   flag_c_slide_dimless      = .true.
+   flag_c_slide_dimless_file = .true.
+   c_slide_aux = r_no_value_pos_1  ! dummy value
+#else
+   flag_c_slide_dimless_file = .false.
+#if (defined(C_SLIDE_DIMLESS))
+   flag_c_slide_dimless = .true.
+   c_slide_aux    = C_SLIDE_DIMLESS
+   c_slide_aux_2d = r_no_value_pos_1  ! dummy value
+#elif (defined(C_SLIDE))
+   flag_c_slide_dimless = .false.
+   c_slide_aux    = C_SLIDE
+   c_slide_aux_2d = r_no_value_pos_1  ! dummy value
+#else
+   errormsg = ' >>> calc_vxy_b_init:' &
+            //         end_of_line &
+            //'        Neither ''C_SLIDE_DIMLESS'' nor ''C_SLIDE'' defined!'
+   call error(errormsg)
+#endif
+#endif
+
+if (flag_c_slide_dimless_file) then
+
+#if (defined(C_SLIDE_DIMLESS_FILE))
+   filename_with_path = trim(IN_PATH)//'/'//trim(ch_domain_short)//'/'// &
+                        trim(C_SLIDE_DIMLESS_FILE)
+#else
+   errormsg = ' >>> calc_vxy_b_init: ''C_SLIDE_DIMLESS_FILE'' not defined!'
+   call error(errormsg)
+#endif
+
+   call read_2d_input(filename_with_path, &
+                      ch_var_name='c_slide_dimless', &
+                      n_var_type=1, n_ascii_header=6, &
+                      field2d_r=c_slide_aux_2d)
+
+end if
 
 p_weert_aux = real(P_WEERT,dp)
 q_weert_aux = real(Q_WEERT,dp)
@@ -110,14 +168,6 @@ do n=1, n_slide_regions
    if (p_weert_aux(n) < eps) p_weert_aux(n) = eps
    if (q_weert_aux(n) < eps) q_weert_aux(n) = 0.0_dp
 end do
-
-#if (defined(C_SLIDE_DIMLESS))
-   flag_c_slide_dimless = .true.
-   c_slide_aux = C_SLIDE_DIMLESS
-#elif (defined(C_SLIDE))
-   flag_c_slide_dimless = .false.
-   c_slide_aux = C_SLIDE
-#endif
 
 gamma_slide_aux = GAMMA_SLIDE
 
@@ -143,12 +193,29 @@ end if
 
 #if (!defined(ALLOW_TAPENADE) && !defined(ALLOW_GRDCHK) && !defined(ALLOW_NODIFF)) /* NORMAL */
 if (flag_c_slide_dimless) then
-   do n=1, n_slide_regions
-      c_slide_aux(n) = c_slide_aux(n) &
-                       * ( v_b_scale &
-                           * N_b_scale**q_weert_aux(n) &
-                           / tau_b_scale**p_weert_aux(n) )
-   end do
+
+   if (flag_c_slide_dimless_file) then
+
+      do i=0, IMAX
+      do j=0, JMAX
+         c_slide_aux_2d(j,i) = c_slide_aux_2d(j,i) &
+                               * ( v_b_scale &
+                                   * N_b_scale**q_weert_aux(1) &
+                                   / tau_b_scale**p_weert_aux(1) )
+      end do
+      end do
+
+   else
+
+      do n=1, n_slide_regions
+         c_slide_aux(n) = c_slide_aux(n) &
+                          * ( v_b_scale &
+                              * N_b_scale**q_weert_aux(n) &
+                              / tau_b_scale**p_weert_aux(n) )
+      end do
+
+   end if
+
 end if
 #endif /* NORMAL */
 
@@ -167,32 +234,60 @@ do n=1, n_slide_regions
    gamma_slide_inv_aux(n) = 1.0_dp/max(gamma_slide_aux(n), eps)
 end do
 
-do i=0, IMAX
-do j=0, JMAX
-   if ( (n_slide_region(j,i) >= 1) &
-        .and. &
-        (n_slide_region(j,i) <= n_slide_regions) ) then
+if (flag_c_slide_dimless_file) then
+
+   do i=0, IMAX
+   do j=0, JMAX
 #if (!defined(ALLOW_TAPENADE) && !defined(ALLOW_GRDCHK) && !defined(ALLOW_NODIFF)) /* NORMAL */
-      p_weert(j,i)         = p_weert_aux(n_slide_region(j,i))
-      q_weert(j,i)         = q_weert_aux(n_slide_region(j,i))
-      c_slide_init(j,i)    = c_slide_aux(n_slide_region(j,i))*sec2year
+      p_weert(j,i)         = p_weert_aux(1)
+      q_weert(j,i)         = q_weert_aux(1)
+      c_slide_init(j,i)    = c_slide_aux_2d(j,i)*sec2year
 #else /* ALLOW_{TAPENADE,GRDCHK,NODIFF} */
-      p_weert(j,i)         = p_weert(j,i) + p_weert_aux(n_slide_region(j,i))
-      q_weert(j,i)         = q_weert(j,i) + q_weert_aux(n_slide_region(j,i))
-      c_slide_init(j,i)    = (c_slide_init(j,i) + c_slide_aux(n_slide_region(j,i))) &
+      p_weert(j,i)         = p_weert(j,i) + p_weert_aux(1)
+      q_weert(j,i)         = q_weert(j,i) + q_weert_aux(1)
+      c_slide_init(j,i)    = (c_slide_init(j,i) + c_slide_aux_2d(j,i)) &
                              * ( v_b_scale &
                                  * N_b_scale**q_weert(j,i) &
                                  / tau_b_scale**p_weert(j,i) ) * sec2year
 #endif /* ALLOW_{TAPENADE,GRDCHK,NODIFF} */
-      gamma_slide_inv(j,i) = gamma_slide_inv_aux(n_slide_region(j,i))
-      sub_melt_flag(j,i)   = (gamma_slide_aux(n_slide_region(j,i)) >= eps)
-   else
-      errormsg = ' >>> calc_vxy_b_init: ' &
-                    //'Region number out of allowed range!'
-      call error(errormsg)
-   end if
-end do
-end do
+      gamma_slide_inv(j,i) = gamma_slide_inv_aux(1)
+      sub_melt_flag(j,i)   = (gamma_slide_aux(1) >= eps)
+   end do
+   end do
+
+else
+
+   do i=0, IMAX
+   do j=0, JMAX
+      if ( (n_slide_region(j,i) >= 1) &
+           .and. &
+           (n_slide_region(j,i) <= n_slide_regions) ) then
+         p_weert(j,i)         = p_weert_aux(n_slide_region(j,i))
+         q_weert(j,i)         = q_weert_aux(n_slide_region(j,i))
+         c_slide_init(j,i)    = c_slide_aux(n_slide_region(j,i))*sec2year
+#if (!defined(ALLOW_TAPENADE) && !defined(ALLOW_GRDCHK) && !defined(ALLOW_NODIFF)) /* NORMAL */
+         p_weert(j,i)         = p_weert_aux(n_slide_region(j,i))
+         q_weert(j,i)         = q_weert_aux(n_slide_region(j,i))
+         c_slide_init(j,i)    = c_slide_aux(n_slide_region(j,i))*sec2year
+#else /* ALLOW_{TAPENADE,GRDCHK,NODIFF} */
+         p_weert(j,i)         = p_weert(j,i) + p_weert_aux(n_slide_region(j,i))
+         q_weert(j,i)         = q_weert(j,i) + q_weert_aux(n_slide_region(j,i))
+         c_slide_init(j,i)    = (c_slide_init(j,i) + c_slide_aux(n_slide_region(j,i))) &
+                                * ( v_b_scale &
+                                    * N_b_scale**q_weert(j,i) &
+                                    / tau_b_scale**p_weert(j,i) ) * sec2year
+#endif /* ALLOW_{TAPENADE,GRDCHK,NODIFF} */
+         gamma_slide_inv(j,i) = gamma_slide_inv_aux(n_slide_region(j,i))
+         sub_melt_flag(j,i)   = (gamma_slide_aux(n_slide_region(j,i)) >= eps)
+      else
+         errormsg = ' >>> calc_vxy_b_init: ' &
+                       //'Region number out of allowed range!'
+         call error(errormsg)
+      end if
+   end do
+   end do
+
+end if
 
 do i=0, IMAX
 do j=0, JMAX
@@ -1510,22 +1605,6 @@ end do
 
 #endif
 
-!-------- Initialization of the variable q_gl_g
-!         (volume flux across the grounding line, to be
-!         computed in the routine calc_vxy_ssa
-!         if ice shelves are present)
-
-!$omp do
-do ij=1, (IMAX+1)*(JMAX+1)
-
-   i = n2i(ij)   ! i=0...IMAX
-   j = n2j(ij)   ! j=0...JMAX
-
-   q_gl_g(j,i) = 0.0_dp
-
-end do
-!$omp end do
-
 !$omp end parallel
 
 end subroutine calc_vxy_sia
@@ -1611,14 +1690,12 @@ flag_shelfy_stream_x = .false.
 flag_shelfy_stream_y = .false.
 flag_shelfy_stream   = .false.
 
-q_gl_g = 0.0_dp
-
 end subroutine calc_vxy_static
 
 !-------------------------------------------------------------------------------
-!> Computation of the horizontal velocity vx, vy, the horizontal volume flux
-!! qx, qy and the flux across the grounding line q_gl_g in the shallow shelf
-!! approximation (SSA) or the shelfy stream approximation (SStA).
+!> Computation of the horizontal velocity vx, vy, and the
+!! horizontal volume flux qx, qy in the shallow shelf approximation (SSA)
+!! or the shelfy stream approximation (SStA).
 !-------------------------------------------------------------------------------
 subroutine calc_vxy_ssa(dxi, deta, dzeta_c, dzeta_t)
 
@@ -1641,7 +1718,6 @@ real(dp) :: vh_max, vh_max_inv
 real(dp) :: ratio_sl_threshold, ratio_help
 real(dp), dimension(0:JMAX,0:IMAX) :: weigh_stream_x, weigh_stream_y
 real(dp), dimension(0:JMAX,0:IMAX) :: weigh_stream
-real(dp) :: qx_gl_g, qy_gl_g
 logical, dimension(0:JMAX,0:IMAX) :: flag_calc_vxy_ssa_x, flag_calc_vxy_ssa_y
 real(dp) :: v_ref, v_ref_sq_inv
 real(dp) :: v_b_sq
@@ -2357,35 +2433,6 @@ do j=1, JMAX-1
          tau_b(j,i) = c_drag(j,i) * sqrt(v_b_sq)**p_weert_inv(j,i)
       else
          tau_b(j,i) = 0.0_dp
-      end if
-
-#endif /* ALLOW_TAPENADE */
-
-   end if
-
-end do
-end do
-
-!-------- Computation of the flux across the grounding line q_gl_g
-
-do i=1, IMAX-1
-do j=1, JMAX-1
-
-   if ( flag_grounding_line_1(j,i) ) then   ! grounding line
-
-      qx_gl_g = 0.5_dp*(qx(j,i)+qx(j,i-1))
-      qy_gl_g = 0.5_dp*(qy(j,i)+qy(j-1,i))
-
-#if !defined(ALLOW_TAPENADE) /* NORMAL */
-
-      q_gl_g(j,i) = sqrt(qx_gl_g*qx_gl_g+qy_gl_g*qy_gl_g)
-
-#else /* ALLOW_TAPENADE: guarding against non-differentiable sqrt(0) */
-
-      if ( (qx_gl_g*qx_gl_g+qy_gl_g*qy_gl_g) > 0 ) then
-         q_gl_g(j,i) = sqrt(qx_gl_g*qx_gl_g+qy_gl_g*qy_gl_g)
-      else
-         q_gl_g(j,i) = 0.0_dp 
       end if
 
 #endif /* ALLOW_TAPENADE */
@@ -4339,6 +4386,60 @@ else if (vel_abs > 0.9_dp*vel_max) then
 end if
 
 end subroutine velocity_limiter_gradual
+
+!-------------------------------------------------------------------------------
+!> Computation of the ice flux across the grounding line q_gl_g
+!! (purely diagnostic quantity).
+!-------------------------------------------------------------------------------
+subroutine calc_q_gl(dxi, deta)
+
+implicit none
+
+real(dp), intent(in) :: dxi, deta
+
+integer(i4b) :: i, j, ij
+
+do ij=1, (IMAX+1)*(JMAX+1)
+
+   i = n2i(ij)   ! i=0...IMAX
+   j = n2j(ij)   ! j=0...JMAX
+
+   q_gl_g(j,i) = 0.0_dp
+
+   if (flag_inner_point(j,i).and.flag_grounding_line_1(j,i)) then
+                                       ! inner point, grounding line
+
+      if (flag_grounding_line_2(j,i+1)) then
+         q_gl_g(j,i) = q_gl_g(j,i) &
+                          + max(qx(j,i), 0.0_dp)*(deta*sq_g22_sgx(j,i))
+                          ! counting outflow as positive requires '+' sign here
+      end if
+
+      if (flag_grounding_line_2(j,i-1)) then
+         q_gl_g(j,i) = q_gl_g(j,i) &
+                          - min(qx(j,i-1), 0.0_dp)*(deta*sq_g22_sgx(j,i-1))
+                          ! counting outflow as positive requires '-' sign here
+      end if
+
+      if (flag_grounding_line_2(j+1,i)) then
+         q_gl_g(j,i) = q_gl_g(j,i) &
+                          + max(qy(j,i), 0.0_dp)*(dxi*sq_g11_sgy(j,i))
+                          ! counting outflow as positive requires '+' sign here
+      end if
+
+      if (flag_grounding_line_2(j-1,i)) then
+         q_gl_g(j,i) = q_gl_g(j,i) &
+                          - min(qy(j-1,i), 0.0_dp)*(dxi*sq_g11_sgy(j-1,i))
+                          ! counting outflow as positive requires '-' sign here
+      end if
+
+      q_gl_g(j,i) = q_gl_g(j,i)/cell_area(j,i)
+
+   end if
+
+end do
+
+end subroutine calc_q_gl
 
 !-------------------------------------------------------------------------------
 

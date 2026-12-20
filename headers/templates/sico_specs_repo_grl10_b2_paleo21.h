@@ -4,7 +4,7 @@
 
 !-------- Basic settings --------
 
-#define RUN_SPECS_HEADER_LAST_CHANGED '2025-06-29'
+#define RUN_SPECS_HEADER_LAST_CHANGED '2026-07-08'
 !                      Date of last change
 
 !-------- Domain --------
@@ -422,6 +422,18 @@
 !                         for the regularized Nye-Glen flow law
 !                         (in Pa; only for FLOW_LAW==1 and FIN_VISC==2)
 
+#define SM_COEFF0 0.3862d0
+#define SM_COEFF1 0.3704d0
+#define SM_COEFF2 0.0343d0
+!                         Coefficients for the Smith-Morland flow law
+!                         (dimensionless, only for FLOW_LAW==4)
+
+#define D_E_MIN 0.0d0
+!                         Minimum value for the effective strain rate (in a-1)
+!                         for flow-law regularization
+!                         (alternative to FIN_VISC=2/SIGMA_RES,
+!                          affects only non-SIA dynamics).
+
 !-------- Flow enhancement factor --------
 
 #define ENHMOD 3
@@ -617,7 +629,10 @@
 
 #define OCEAN_CONNECTIVITY 1
 !                         0 : Ocean connectivity not enforced.
-!                         1 : Ocean connectivity enforced.
+!                         1 : Ocean connectivity enforced by 8-connectivity
+!                             (via cell edges and corners).
+!                         2 : Ocean connectivity enforced by 4-connectivity
+!                             (via cell edges only).
 
 #define H_ISOL_MAX 1000.0d0
 !                         Maximum thickness of isolated ice points (in m)
@@ -1083,38 +1098,63 @@
 !                         Width of ice marginal ring (in km)
 !                         (only for DISC>0)
 
-!-------- Retreat masks due to oceanic forcing --------
+!-------- Frontal melting (at grounded, vertical fronts) --------
 
-#define RETREAT_MASK 0
-!                         0 : No retreat masks provided
-!                         1 : Retreat masks provided
+#define FRONTAL_MELTING 0
+!                       0 : No frontal melting
+!                       1 : Parameterization as a function of the
+!                           subglacial discharge and the ocean thermal forcing,
+!                           by ISMIP7-Greenland
 
-#define RETREAT_MASK_DIR 'none'
+#define N_SGD_REGIONS 1
+!                       Number of subglacial-discharge regions (basins)
+!                       (for FRONTAL_MELTING==1)
+
+#define SGD_REGIONS_FILE 'none'
+!                       File defining the regions (basins)
+!                       (only for N_SGD_REGIONS > 1,
+!                        for FRONTAL_MELTING==1)
+
+#define SGD_TF_DIR 'none'
 !                       Directory for the
-!                       yearly retreat masks due to oceanic forcing
-!                       (for RETREAT_MASK==1)
+!                       subglacial discharge and the ocean thermal forcing
+!                       (for FRONTAL_MELTING==1)
 
-#define RETREAT_MASK_FILES 'none'
-!                       NetCDF files containing the
-!                       yearly retreat masks due to oceanic forcing
+#define SGD_SUBDIR 'none'
+!                       Subdirectory for the subglacial discharge
+!                       (for FRONTAL_MELTING==1)
+
+#define SGD_FILES 'none'
+!                       NetCDF files containing the yearly subglacial discharge
 !                       (without final year number and .nc extension)
-!                       (for RETREAT_MASK==1)
+!                       (for FRONTAL_MELTING==1)
 
-#define RETREAT_MASK_H_REF_FILE 'none'
-!                       NetCDF file containing the
-!                       reference ice thickness for the
-!                       yearly retreat masks due to oceanic forcing
-!                       (for RETREAT_MASK==1)
+#define TF_SUBDIR 'none'
+!                       Subdirectory for the ocean thermal forcing
+!                       (for FRONTAL_MELTING==1)
 
-#define RETREAT_MASK_TIME_MIN -9999
-!                       Minimum time of the yearly retreat masks
-!                       (in year CE)
-!                       (for RETREAT_MASK==1)
+#define TF_FILES 'none'
+!                       NetCDF files containing the yearly ocean thermal forcing
+!                       (without final year number and .nc extension)
+!                       (for FRONTAL_MELTING==1)
 
-#define RETREAT_MASK_TIME_MAX 9999
-!                       Maximum time of the yearly retreat masks
-!                       (in year CE)
-!                       (for RETREAT_MASK==1)
+#define SGD_TF_TIME_MIN -9999
+!                       Minimum time of the yearly subglacial discharge
+!                       and ocean thermal forcing (in year CE)
+!                       (for FRONTAL_MELTING==1)
+
+#define SGD_TF_TIME_MAX 9999
+!                       Maximum time of the yearly subglacial discharge
+!                       and ocean thermal forcing (in year CE)
+!                       (for FRONTAL_MELTING==1)
+
+#define LAMBDA_A_FRONT_MELT 1.0d0
+!                       Scaling factor for the coefficient 'a'
+!                       of the ISMIP7 parameterization
+
+#define LAMBDA_B_FRONT_MELT 1.0d0
+!                       Scaling factor for the coefficient 'b'
+!                       of the ISMIP7 parameterization
 
 !-------- Sea level --------
 
@@ -1139,10 +1179,13 @@
 !                           computed by flux routing scheme
 
 #define MELT_DRAIN 0
-!                       Input for water film under grounded ice
-!                       (only for BASAL_HYDROLOGY==1):
-!                       0 : Basal meltwater only
-!                       1 : Basal meltwater plus surface runoff
+!                       Fraction of surface meltwater that drains to the base
+!                       and contributes to the water film under grounded ice
+!                       (real number between 0.0d0 and 1.0d0 or integer 0/1,
+!                       only for BASAL_HYDROLOGY==1).
+!                       If 0, only basal meltwater contributes.
+!                       If 1, basal meltwater plus 100% of surface meltwater
+!                       contribute.
 
 !-------- Basal sliding --------
 
@@ -1151,11 +1194,14 @@
 !                       1 : Weertman-Budd sliding law (v_b ~ tau_b^p/N_b^q)
 
 #define N_SLIDE_REGIONS 1
-!                       Number of regions with different sliding laws
+!                       Number of regions with different sliding laws.
+!                       If set to 9999, the dimensionless sliding coefficient
+!                       will be read as a 2D array from the file
+!                       'C_SLIDE_DIMLESS_FILE'.
 
 #define SLIDE_REGIONS_FILE 'none'
 !                       File defining the regions for the sliding laws
-!                       (only for N_SLIDE_REGIONS > 1)
+!                       (only for 1 < N_SLIDE_REGIONS < 9999)
 
 #define BASAL_WATER_PRESSURE 0
 !                       Basal water pressure:
@@ -1165,7 +1211,8 @@
 
 #define C_SLIDE_DIMLESS 0.672d0
 !                       Sliding coefficient (dimensionless)
-!                       (N_SLIDE_REGIONS separate values).
+!                       (N_SLIDE_REGIONS separate values,
+!                        only for N_SLIDE_REGIONS < 9999).
 
 !                       [If needed, the underlying scaling can be defined by the
 !                       parameters TAU_BAS_SCALE, N_BAS_SCALE and V_BAS_SCALE
@@ -1173,6 +1220,10 @@
 !                       and sliding velocity (m/a), respectively.
 !                       However, if they are undefined, default values
 !                       for the scaling are used, which are usually fine.]
+
+#define C_SLIDE_DIMLESS_FILE 'none'
+!                       File containing the dimensionless sliding coefficient
+!                       as a 2D array (only for N_SLIDE_REGIONS==9999)
 
 #define C_SLIDE_FILTER_WIDTH 0.0d0
 !                       Filtering width (spatial smoothing by Gaussian filter)

@@ -98,7 +98,7 @@ Q_bm = 0.0_dp   ! initialisation
 #if (defined(Z_ABYSS))
 z_abyssal = Z_ABYSS
 #else
-z_abyssal = no_value_neg_1
+z_abyssal = r_no_value_neg_1
 #endif
 
 do i=1, IMAX-1
@@ -310,7 +310,7 @@ do j=1, JMAX-1
                                  ! m/a water equiv. -> m/s ice equiv.
       end if
 
-#elif (FLOATING_ICE_BASAL_MELTING==6)
+#elif (FLOATING_ICE_BASAL_MELTING>=6 && FLOATING_ICE_BASAL_MELTING<=8)
 
       !%% continue
       !%% (will be computed below by subroutine sub_ice_shelf_melting_param_2)
@@ -318,7 +318,7 @@ do j=1, JMAX-1
 #else
       errormsg = ' >>> calc_qbm: FLOATING_ICE_BASAL_MELTING' &
                //                end_of_line &
-               //'               must be 1, 4, 5 or 6!'
+               //'               must be 1, 4, 5, 6, 7 or 8!'
       call error(errormsg)
 #endif
 
@@ -332,7 +332,7 @@ do j=1, JMAX-1
 end do
 end do
 
-#if (FLOATING_ICE_BASAL_MELTING==6)
+#if (FLOATING_ICE_BASAL_MELTING>=6 && FLOATING_ICE_BASAL_MELTING<=8)
 
 call sub_ice_shelf_melting_param_2(time, time_in_years, &
                                    rhow_rho_ratio, z_abyssal, &
@@ -418,7 +418,7 @@ subroutine sub_ice_shelf_melting_param_1(time, time_in_years, &
 
 implicit none
 
-integer(i4b), intent(in)    :: i, j
+integer(i4b), intent(in) :: i, j
 real(dp), intent(in) :: time
 real(dp), intent(in) :: time_in_years
 real(dp), intent(in) :: rhow_rho_ratio
@@ -436,6 +436,10 @@ real(dp), parameter :: beta_sw = 7.61e-04_dp
 real(dp), parameter :: c_sw = 3974.0_dp, &
                        g_t  =    5.0e-05_dp
 
+#endif
+
+#if (defined(ANT)) /* Antarctic ice sheet */
+real(dp) :: ramp_up_factor_larmip, ab_anom_larmip_val
 #endif
 
 #if (FLOATING_ICE_BASAL_MELTING==4)
@@ -632,13 +636,37 @@ end if
 
 #endif
 
-!  ------ Correction for ISMIP6 LARMIP
+!  ------ Correction for ISMIP6/7 LARMIP
 
 #if (defined(ANT)) /* Antarctic ice sheet */
 
 if (flag_larmip) then
-   n             = n_larmip_region(j,i)
-   Q_bm_floating = Q_bm_floating + ab_anom_larmip(n)
+
+   n = n_larmip_region(j,i)
+
+   ab_anom_larmip_val = ab_anom_larmip(n)
+
+#if (defined(TIME_RAMP_UP_LARMIP))
+
+   if ( (TIME_RAMP_UP_LARMIP > eps_dp) &
+        .and. &
+        ((time_in_years-(TIME_INIT0)) < (TIME_RAMP_UP_LARMIP)) ) then
+
+      ramp_up_factor_larmip = (time_in_years-(TIME_INIT0)) &
+                              /(TIME_RAMP_UP_LARMIP)
+
+      ramp_up_factor_larmip = max(min(ramp_up_factor_larmip, &
+                                      1.0_dp), 0.0_dp)
+                                      ! constrain to interval [0,1]
+
+      ab_anom_larmip_val = ab_anom_larmip_val * ramp_up_factor_larmip
+
+   end if
+
+#endif
+
+   Q_bm_floating = Q_bm_floating + ab_anom_larmip_val
+
 end if
 
 #endif
@@ -646,7 +674,33 @@ end if
 end subroutine sub_ice_shelf_melting_param_1
 
 !-------------------------------------------------------------------------------
-!> Non-local sub-ice-shelf melting parameterization by ISMIP6.
+!> Local or semi-local sub-ice-shelf melting parameterization by ISMIP6/7
+!! (FLOATING_ICE_BASAL_MELTING==6/7),
+!! or the local sector-wise power relationships
+!! by Galton-Fenzi (2026, Sci Adv, submitted) on the same thermal forcing
+!! (FLOATING_ICE_BASAL_MELTING==8).
+!!
+!! FLOATING_ICE_BASAL_MELTING==8 (added October 2026):
+!! sector-wise power relationships by Galton-Fenzi (2026, Sci Adv, submitted),
+!!   Q_bm = lambda*Gamma*TF^alpha,
+!! fitted to the WAOM4 and RISE multi-model-mean ocean products in eight
+!! Antarctic sectors. The thermal forcing TF is the ISMIP6-style field read
+!! by sub_ice_shelf_melting_param_2 (shelf water extrapolated to the draft);
+!! the sector follows from the grid longitude/latitude. Optional macros:
+!!   BM_SECTOR_PRODUCT  1 = WAOM4 (default), 2 = RISE MMM
+!!   BM_SECTOR_APPROACH 1 = thermal driving at the ice base, sector melt-weighted
+!!                          exponent alpha' (recommended where that driving is known)
+!!                      2 = continental-shelf water at the draft, sector exponent
+!!                          alpha_cs of Table 1 with its recommendations
+!!                      3 = continental-shelf water at the draft, global alpha_cs with
+!!                          the coefficient of the sector (default: the ISMIP6-style
+!!                          forcing read here, the relationship the paper recommends)
+!!                      Every option has a coefficient per sector.
+!!   BM_SECTOR_CALIB    1 = coefficient set on the fitted cells (lambda); 2 = on the whole
+!!                          base to the net mass loss (lambda_w; default for options 2 and 3,
+!!                          which predict melt wherever the shelf driving is positive)
+!!   BM_SECTOR_GLOBAL   1 = one global relationship everywhere (default 0)
+!!   DELTA_TF_SECTOR    uniform offset of the thermal forcing [degC] (default 0)
 !-------------------------------------------------------------------------------
 subroutine sub_ice_shelf_melting_param_2(time, time_in_years, &
                                          rhow_rho_ratio, z_abyssal, &
@@ -662,15 +716,22 @@ real(dp)    , intent(in) :: time_in_years
 real(dp)    , intent(in) :: rhow_rho_ratio, z_abyssal
 integer(i4b), intent(in) :: n_year_CE
 
-#if (defined(ANT) && FLOATING_ICE_BASAL_MELTING==6)
+#if (defined(ANT) && (FLOATING_ICE_BASAL_MELTING>=6 && FLOATING_ICE_BASAL_MELTING<=8))
 
 integer(i4b) :: i, j, n
 
 integer(i4b)       :: ios
-integer(i4b)       :: n_year_CE_bas_melt
+integer(i4b)       :: istat, istat1, istat2
+integer(i4b)       :: n_year_CE_tf_bm
 character(len= 16) :: ch_year_CE
 character(len=256) :: filename_with_path
+logical            :: flag_param_semilocal
 real(dp), dimension(0:IMAX,0:JMAX,0:NZ_TF_BM) :: tf_bm_aux
+
+#if (FLOATING_ICE_BASAL_MELTING==7)
+integer(i4b)       :: n_year_CE_so_bm
+real(dp), dimension(0:IMAX,0:JMAX,0:NZ_SO_BM) :: so_bm_aux
+#endif
 
 character(len=64), parameter :: thisroutine = 'sub_ice_shelf_melting_param_2'
 
@@ -680,11 +741,13 @@ integer(i4b) :: ncv
 !     ncv:       Variable ID
 
 integer(i4b) :: ninf, nsup, n_bm_regions
-real(dp)     :: dz_inv, tf_bm_no_value_neg
+real(dp)     :: dz_tf_inv, tf_bm_no_value_neg
+real(dp)     :: slope_mean
 real(dp)     :: cst_bm
 real(dp)     :: weigh
 real(dp)     :: draft
 real(dp)     :: real_n
+real(dp)     :: tf_bm_help
 
 #if (!defined(N_BM_REGIONS) || N_BM_REGIONS<=1)
 real(dp) :: gamma0_bm_aux(1)
@@ -700,8 +763,19 @@ real(dp) :: sum_weigh(N_BM_REGIONS)
 
 real(dp), dimension(0:JMAX,0:IMAX) :: gamma0_bm, delta_tf_bm, tf_bm_local
 
-real(dp), parameter :: rhoi_bm  = 918.0_dp
+#if (FLOATING_ICE_BASAL_MELTING==7)
+real(dp) :: dz_so_inv
+real(dp), dimension(0:JMAX,0:IMAX) :: so_bm_local
+#endif
+
+#if (FLOATING_ICE_BASAL_MELTING==6)
+real(dp), parameter :: rhoi_bm = 918.0_dp
                                   ! Ice density (kg/m3)
+#elif (FLOATING_ICE_BASAL_MELTING==7)
+real(dp), parameter :: rhoi_bm = 917.0_dp
+                                  ! Ice density (kg/m3)
+#endif
+
 real(dp), parameter :: rhosw_bm = 1028.0_dp
                                   ! Sea water density (kg/m3)
 real(dp), parameter :: rhofw_bm = 1000.0_dp
@@ -711,20 +785,372 @@ real(dp), parameter :: Lf_bm    = 3.34e+05_dp
 real(dp), parameter :: cpw_bm   = 3974.0_dp
                                   ! Specific heat of sea water (J/kg/K)
 
+#if (FLOATING_ICE_BASAL_MELTING==7)
+real(dp), parameter :: beta_s_bm = 7.86e-04_dp
+                                   ! Salt contraction ocefficient (1/PSU)
+real(dp), parameter :: coriolis_par_bm = -1.4e-04_dp
+                                         ! Coriolis parameter (1/s)
+real(dp), parameter :: so_bm_default = 34.7_dp
+                                   ! Default value of the oceanic salinity (PSU)
+#endif
+
+#if (FLOATING_ICE_BASAL_MELTING==8)
+integer(i4b) :: n_sector, i_product, i_approach, i_calib
+real(dp) :: lam_sector_use
+real(dp)     :: lon_d, lat_d, tf_sector, delta_tf_sector
+! >>> BEGIN sector melt coefficients
+! (auto-generated by ana/export_fortran_coeffs.m -- do not edit)
+! Sector-wise power relationships by Galton-Fenzi (2026, Sci Adv, submitted),
+! fitted on the annual mean of WAOM4 (product 1, recommended)
+! and on the RISE multi-model mean (product 2):
+!    m = lambda * Gamma * TF**alpha     [m/s, ice equivalent]; TF = thermal driving [degC]
+!    alpha  = the exponent in use; Gamma = coefficient fitted in log space at that exponent on the
+!    sector's cells; lambda = retransformation correction, so that lambda*Gamma reproduces the
+!    sector's simulated mass loss. The number that multiplies TF**alpha is lambda*Gamma.
+! Options (second index of the sec_* arrays; the named arrays below spell each one out):
+!    1 interface-mw  TF = thermal driving at the ice base; sector melt-weighted exponent alpha'
+!                    (the exponent that governs the integrated mass loss)
+!    2 shelf-sector  TF = continental-shelf thermal driving at the draft (ISMIP6-style thermal
+!                    forcing); sector exponent alpha_cs of Table 1 with the rules below
+!    3 shelf-global  as 2 with the global alpha_cs and the coefficient of the sector (the relationship
+!                    the paper recommends where only the continental-shelf driving is known)
+! Two corrections per option: lambda, set on the fitted cells (lambda*Gamma reproduces the melt of the
+! sector on the cells where every driving is positive), and lambda_w, set on the whole ice-shelf base
+! with the sector's NET mass loss (melt minus refreezing) as the target, for a model that applies
+! the relationship on every cell with a positive driving. The continental-shelf driving is positive
+! almost everywhere, so with lambda the shelf options over-predict where the cavity refreezes; use
+! lambda_w with them unless the refreezing area is masked. The ice-base option predicts nothing
+! where TF <= 0 and its lambda_w equals lambda.
+! Recommendation of the paper: option 1 wherever the thermal driving at the ice base is known
+! (coupled ice-ocean models); otherwise option 3, the global alpha_cs with the coefficient of the
+! sector and lambda_w. Option 2 is kept for comparison. Each option carries a coefficient per sector.
+! Recommendations of Table 1: a sector fit not identified (sector R^2 < 0.20 x global, or a negative exponent)
+! defaults to the linear relationship in a cold sector and to the global exponent in the warm
+! Amundsen and Bellingshausen sectors; a sector exponent above 2 is replaced by the global one; each
+! sector keeps its own coefficient. Sectors (first index): 0 = global relationship, then
+!    1 Dronning Maud Land
+!    2 Amery-Prydz Bay
+!    3 Sabrina-Aurora
+!    4 George V-Wilkes
+!    5 Ross Sea
+!    6 Amundsen Sea
+!    7 Bellingshausen Sea
+!    8 Weddell Sea
+! ---- WAOM4, option 1 (interface-mw) ----
+  real(kind=dp), parameter :: waom4_interface_mw_alpha(0:8) = (/ &
+       1.204793_dp     , &   ! 0 Global               (global)
+       1.119486_dp     , &   ! 1 Dronning Maud Land   (sector)
+       1.273379_dp     , &   ! 2 Amery-Prydz Bay      (sector)
+       1.244757_dp     , &   ! 3 Sabrina-Aurora       (sector)
+       1.164304_dp     , &   ! 4 George V-Wilkes      (sector)
+       1.093666_dp     , &   ! 5 Ross Sea             (sector)
+       1.207782_dp     , &   ! 6 Amundsen Sea         (sector)
+       1.094358_dp     , &   ! 7 Bellingshausen Sea   (sector)
+       1.149885_dp      /)   ! 8 Weddell Sea          (sector)
+  real(kind=dp), parameter :: waom4_interface_mw_Gamma(0:8) = (/ &
+       6.913375e-07_dp , &   ! 0 Global
+       4.198805e-07_dp , &   ! 1 Dronning Maud Land
+       8.864637e-07_dp , &   ! 2 Amery-Prydz Bay
+       7.616341e-07_dp , &   ! 3 Sabrina-Aurora
+       5.960857e-07_dp , &   ! 4 George V-Wilkes
+       6.246149e-07_dp , &   ! 5 Ross Sea
+       5.099717e-07_dp , &   ! 6 Amundsen Sea
+       3.444989e-07_dp , &   ! 7 Bellingshausen Sea
+       5.886092e-07_dp  /)   ! 8 Weddell Sea
+  real(kind=dp), parameter :: waom4_interface_mw_lambda(0:8) = (/ &
+       0.846912_dp     , &   ! 0 Global               lambda*Gamma = 5.8550e-07
+       1.132528_dp     , &   ! 1 Dronning Maud Land   lambda*Gamma = 4.7553e-07
+       0.824267_dp     , &   ! 2 Amery-Prydz Bay      lambda*Gamma = 7.3068e-07
+       1.061908_dp     , &   ! 3 Sabrina-Aurora       lambda*Gamma = 8.0879e-07
+       1.129884_dp     , &   ! 4 George V-Wilkes      lambda*Gamma = 6.7351e-07
+       0.883052_dp     , &   ! 5 Ross Sea             lambda*Gamma = 5.5157e-07
+       1.077939_dp     , &   ! 6 Amundsen Sea         lambda*Gamma = 5.4972e-07
+       1.145895_dp     , &   ! 7 Bellingshausen Sea   lambda*Gamma = 3.9476e-07
+       0.807999_dp      /)   ! 8 Weddell Sea          lambda*Gamma = 4.7560e-07
+  real(kind=dp), parameter :: waom4_interface_mw_lambdaw(0:8) = (/ &
+       0.846912_dp     , &   ! 0 Global               whole base: lambda_w*Gamma = 5.8550e-07
+       1.132528_dp     , &   ! 1 Dronning Maud Land   whole base: lambda_w*Gamma = 4.7553e-07
+       0.824267_dp     , &   ! 2 Amery-Prydz Bay      whole base: lambda_w*Gamma = 7.3068e-07
+       1.061908_dp     , &   ! 3 Sabrina-Aurora       whole base: lambda_w*Gamma = 8.0879e-07
+       1.129884_dp     , &   ! 4 George V-Wilkes      whole base: lambda_w*Gamma = 6.7351e-07
+       0.883052_dp     , &   ! 5 Ross Sea             whole base: lambda_w*Gamma = 5.5157e-07
+       1.077939_dp     , &   ! 6 Amundsen Sea         whole base: lambda_w*Gamma = 5.4972e-07
+       1.145895_dp     , &   ! 7 Bellingshausen Sea   whole base: lambda_w*Gamma = 3.9476e-07
+       0.807999_dp      /)   ! 8 Weddell Sea          whole base: lambda_w*Gamma = 4.7560e-07
+! ---- WAOM4, option 2 (shelf-sector) ----
+  real(kind=dp), parameter :: waom4_shelf_sector_alpha(0:8) = (/ &
+       1.326176_dp     , &   ! 0 Global               (global)
+       1.000000_dp     , &   ! 1 Dronning Maud Land   (linear)
+       1.295501_dp     , &   ! 2 Amery-Prydz Bay      (sector)
+       1.000000_dp     , &   ! 3 Sabrina-Aurora       (linear)
+       0.776736_dp     , &   ! 4 George V-Wilkes      (sector)
+       0.713885_dp     , &   ! 5 Ross Sea             (sector)
+       1.326176_dp     , &   ! 6 Amundsen Sea         (global)
+       0.932748_dp     , &   ! 7 Bellingshausen Sea   (sector)
+       0.971173_dp      /)   ! 8 Weddell Sea          (sector)
+  real(kind=dp), parameter :: waom4_shelf_sector_Gamma(0:8) = (/ &
+       2.874823e-08_dp , &   ! 0 Global
+       3.412576e-08_dp , &   ! 1 Dronning Maud Land
+       2.632288e-08_dp , &   ! 2 Amery-Prydz Bay
+       4.116090e-08_dp , &   ! 3 Sabrina-Aurora
+       8.014067e-08_dp , &   ! 4 George V-Wilkes
+       1.032885e-08_dp , &   ! 5 Ross Sea
+       3.766895e-08_dp , &   ! 6 Amundsen Sea
+       4.109245e-08_dp , &   ! 7 Bellingshausen Sea
+       1.811728e-08_dp  /)   ! 8 Weddell Sea
+  real(kind=dp), parameter :: waom4_shelf_sector_lambda(0:8) = (/ &
+       1.967524_dp     , &   ! 0 Global               lambda*Gamma = 5.6563e-08
+       1.682877_dp     , &   ! 1 Dronning Maud Land   lambda*Gamma = 5.7429e-08
+       1.777221_dp     , &   ! 2 Amery-Prydz Bay      lambda*Gamma = 4.6782e-08
+       2.004172_dp     , &   ! 3 Sabrina-Aurora       lambda*Gamma = 8.2493e-08
+       1.561021_dp     , &   ! 4 George V-Wilkes      lambda*Gamma = 1.2510e-07
+       4.661218_dp     , &   ! 5 Ross Sea             lambda*Gamma = 4.8145e-08
+       1.626200_dp     , &   ! 6 Amundsen Sea         lambda*Gamma = 6.1257e-08
+       1.661934_dp     , &   ! 7 Bellingshausen Sea   lambda*Gamma = 6.8293e-08
+       1.799278_dp      /)   ! 8 Weddell Sea          lambda*Gamma = 3.2598e-08
+  real(kind=dp), parameter :: waom4_shelf_sector_lambdaw(0:8) = (/ &
+       1.696172_dp     , &   ! 0 Global               whole base: lambda_w*Gamma = 4.8762e-08
+       1.670544_dp     , &   ! 1 Dronning Maud Land   whole base: lambda_w*Gamma = 5.7009e-08
+       1.205560_dp     , &   ! 2 Amery-Prydz Bay      whole base: lambda_w*Gamma = 3.1734e-08
+       1.787927_dp     , &   ! 3 Sabrina-Aurora       whole base: lambda_w*Gamma = 7.3593e-08
+       1.543120_dp     , &   ! 4 George V-Wilkes      whole base: lambda_w*Gamma = 1.2367e-07
+       2.432838_dp     , &   ! 5 Ross Sea             whole base: lambda_w*Gamma = 2.5128e-08
+       1.588245_dp     , &   ! 6 Amundsen Sea         whole base: lambda_w*Gamma = 5.9828e-08
+       1.594763_dp     , &   ! 7 Bellingshausen Sea   whole base: lambda_w*Gamma = 6.5533e-08
+       1.134482_dp      /)   ! 8 Weddell Sea          whole base: lambda_w*Gamma = 2.0554e-08
+! ---- WAOM4, option 3 (shelf-global) ----
+  real(kind=dp), parameter :: waom4_shelf_global_alpha(0:8) = (/ &
+       1.326176_dp     , &   ! 0 Global               (global)
+       1.326176_dp     , &   ! 1 Dronning Maud Land   (global)
+       1.326176_dp     , &   ! 2 Amery-Prydz Bay      (global)
+       1.326176_dp     , &   ! 3 Sabrina-Aurora       (global)
+       1.326176_dp     , &   ! 4 George V-Wilkes      (global)
+       1.326176_dp     , &   ! 5 Ross Sea             (global)
+       1.326176_dp     , &   ! 6 Amundsen Sea         (global)
+       1.326176_dp     , &   ! 7 Bellingshausen Sea   (global)
+       1.326176_dp      /)   ! 8 Weddell Sea          (global)
+  real(kind=dp), parameter :: waom4_shelf_global_Gamma(0:8) = (/ &
+       2.874823e-08_dp , &   ! 0 Global
+       3.379460e-08_dp , &   ! 1 Dronning Maud Land
+       2.691158e-08_dp , &   ! 2 Amery-Prydz Bay
+       4.339429e-08_dp , &   ! 3 Sabrina-Aurora
+       8.745674e-08_dp , &   ! 4 George V-Wilkes
+       2.053243e-08_dp , &   ! 5 Ross Sea
+       3.766895e-08_dp , &   ! 6 Amundsen Sea
+       5.843699e-08_dp , &   ! 7 Bellingshausen Sea
+       2.209787e-08_dp  /)   ! 8 Weddell Sea
+  real(kind=dp), parameter :: waom4_shelf_global_lambda(0:8) = (/ &
+       1.967524_dp     , &   ! 0 Global               lambda*Gamma = 5.6563e-08
+       1.604411_dp     , &   ! 1 Dronning Maud Land   lambda*Gamma = 5.4220e-08
+       1.768129_dp     , &   ! 2 Amery-Prydz Bay      lambda*Gamma = 4.7583e-08
+       1.878156_dp     , &   ! 3 Sabrina-Aurora       lambda*Gamma = 8.1501e-08
+       1.434884_dp     , &   ! 4 George V-Wilkes      lambda*Gamma = 1.2549e-07
+       3.450508_dp     , &   ! 5 Ross Sea             lambda*Gamma = 7.0847e-08
+       1.626200_dp     , &   ! 6 Amundsen Sea         lambda*Gamma = 6.1257e-08
+       1.508579_dp     , &   ! 7 Bellingshausen Sea   lambda*Gamma = 8.8157e-08
+       1.495040_dp      /)   ! 8 Weddell Sea          lambda*Gamma = 3.3037e-08
+  real(kind=dp), parameter :: waom4_shelf_global_lambdaw(0:8) = (/ &
+       1.552875_dp     , &   ! 0 Global               whole base: lambda_w*Gamma = 4.4642e-08
+       1.593479_dp     , &   ! 1 Dronning Maud Land   whole base: lambda_w*Gamma = 5.3851e-08
+       1.201014_dp     , &   ! 2 Amery-Prydz Bay      whole base: lambda_w*Gamma = 3.2321e-08
+       1.674516_dp     , &   ! 3 Sabrina-Aurora       whole base: lambda_w*Gamma = 7.2664e-08
+       1.419316_dp     , &   ! 4 George V-Wilkes      whole base: lambda_w*Gamma = 1.2413e-07
+       1.953503_dp     , &   ! 5 Ross Sea             whole base: lambda_w*Gamma = 4.0110e-08
+       1.588245_dp     , &   ! 6 Amundsen Sea         whole base: lambda_w*Gamma = 5.9828e-08
+       1.450563_dp     , &   ! 7 Bellingshausen Sea   whole base: lambda_w*Gamma = 8.4767e-08
+       0.990120_dp      /)   ! 8 Weddell Sea          whole base: lambda_w*Gamma = 2.1880e-08
+! ---- MMM, option 1 (interface-mw) ----
+  real(kind=dp), parameter :: mmm_interface_mw_alpha(0:8) = (/ &
+       1.056553_dp     , &   ! 0 Global               (global)
+       0.841538_dp     , &   ! 1 Dronning Maud Land   (sector)
+       0.982465_dp     , &   ! 2 Amery-Prydz Bay      (sector)
+       0.946784_dp     , &   ! 3 Sabrina-Aurora       (sector)
+       1.000000_dp     , &   ! 4 George V-Wilkes      (linear)
+       1.239062_dp     , &   ! 5 Ross Sea             (sector)
+       1.144371_dp     , &   ! 6 Amundsen Sea         (sector)
+       1.235183_dp     , &   ! 7 Bellingshausen Sea   (sector)
+       0.867543_dp      /)   ! 8 Weddell Sea          (sector)
+  real(kind=dp), parameter :: mmm_interface_mw_Gamma(0:8) = (/ &
+       1.582271e-07_dp , &   ! 0 Global
+       1.111188e-07_dp , &   ! 1 Dronning Maud Land
+       1.715262e-07_dp , &   ! 2 Amery-Prydz Bay
+       1.381142e-07_dp , &   ! 3 Sabrina-Aurora
+       1.699615e-07_dp , &   ! 4 George V-Wilkes
+       2.539123e-07_dp , &   ! 5 Ross Sea
+       1.773964e-07_dp , &   ! 6 Amundsen Sea
+       1.764021e-07_dp , &   ! 7 Bellingshausen Sea
+       1.031251e-07_dp  /)   ! 8 Weddell Sea
+  real(kind=dp), parameter :: mmm_interface_mw_lambda(0:8) = (/ &
+       1.103601_dp     , &   ! 0 Global               lambda*Gamma = 1.7462e-07
+       1.097264_dp     , &   ! 1 Dronning Maud Land   lambda*Gamma = 1.2193e-07
+       1.082761_dp     , &   ! 2 Amery-Prydz Bay      lambda*Gamma = 1.8572e-07
+       1.087065_dp     , &   ! 3 Sabrina-Aurora       lambda*Gamma = 1.5014e-07
+       1.041607_dp     , &   ! 4 George V-Wilkes      lambda*Gamma = 1.7703e-07
+       0.969604_dp     , &   ! 5 Ross Sea             lambda*Gamma = 2.4619e-07
+       1.040994_dp     , &   ! 6 Amundsen Sea         lambda*Gamma = 1.8467e-07
+       1.019083_dp     , &   ! 7 Bellingshausen Sea   lambda*Gamma = 1.7977e-07
+       1.108276_dp      /)   ! 8 Weddell Sea          lambda*Gamma = 1.1429e-07
+  real(kind=dp), parameter :: mmm_interface_mw_lambdaw(0:8) = (/ &
+       1.103601_dp     , &   ! 0 Global               whole base: lambda_w*Gamma = 1.7462e-07
+       1.097264_dp     , &   ! 1 Dronning Maud Land   whole base: lambda_w*Gamma = 1.2193e-07
+       1.082761_dp     , &   ! 2 Amery-Prydz Bay      whole base: lambda_w*Gamma = 1.8572e-07
+       1.087065_dp     , &   ! 3 Sabrina-Aurora       whole base: lambda_w*Gamma = 1.5014e-07
+       1.041607_dp     , &   ! 4 George V-Wilkes      whole base: lambda_w*Gamma = 1.7703e-07
+       0.969604_dp     , &   ! 5 Ross Sea             whole base: lambda_w*Gamma = 2.4619e-07
+       1.040994_dp     , &   ! 6 Amundsen Sea         whole base: lambda_w*Gamma = 1.8467e-07
+       1.019083_dp     , &   ! 7 Bellingshausen Sea   whole base: lambda_w*Gamma = 1.7977e-07
+       1.108276_dp      /)   ! 8 Weddell Sea          whole base: lambda_w*Gamma = 1.1429e-07
+! ---- MMM, option 2 (shelf-sector) ----
+  real(kind=dp), parameter :: mmm_shelf_sector_alpha(0:8) = (/ &
+       1.412234_dp     , &   ! 0 Global               (global)
+       0.931626_dp     , &   ! 1 Dronning Maud Land   (sector)
+       1.626327_dp     , &   ! 2 Amery-Prydz Bay      (sector)
+       1.842830_dp     , &   ! 3 Sabrina-Aurora       (sector)
+       1.823145_dp     , &   ! 4 George V-Wilkes      (sector)
+       1.000000_dp     , &   ! 5 Ross Sea             (linear)
+       1.412234_dp     , &   ! 6 Amundsen Sea         (above2)
+       1.412234_dp     , &   ! 7 Bellingshausen Sea   (above2)
+       1.000000_dp      /)   ! 8 Weddell Sea          (linear)
+  real(kind=dp), parameter :: mmm_shelf_sector_Gamma(0:8) = (/ &
+       1.705908e-08_dp , &   ! 0 Global
+       3.912644e-08_dp , &   ! 1 Dronning Maud Land
+       6.377208e-08_dp , &   ! 2 Amery-Prydz Bay
+       5.655324e-08_dp , &   ! 3 Sabrina-Aurora
+       6.765658e-08_dp , &   ! 4 George V-Wilkes
+       5.805170e-09_dp , &   ! 5 Ross Sea
+       6.532956e-08_dp , &   ! 6 Amundsen Sea
+       3.740965e-08_dp , &   ! 7 Bellingshausen Sea
+       1.280205e-08_dp  /)   ! 8 Weddell Sea
+  real(kind=dp), parameter :: mmm_shelf_sector_lambda(0:8) = (/ &
+       1.979433_dp     , &   ! 0 Global               lambda*Gamma = 3.3767e-08
+       1.162794_dp     , &   ! 1 Dronning Maud Land   lambda*Gamma = 4.5496e-08
+       1.132115_dp     , &   ! 2 Amery-Prydz Bay      lambda*Gamma = 7.2197e-08
+       1.180511_dp     , &   ! 3 Sabrina-Aurora       lambda*Gamma = 6.6762e-08
+       1.117179_dp     , &   ! 4 George V-Wilkes      lambda*Gamma = 7.5584e-08
+       2.533372_dp     , &   ! 5 Ross Sea             lambda*Gamma = 1.4707e-08
+       1.198968_dp     , &   ! 6 Amundsen Sea         lambda*Gamma = 7.8328e-08
+       1.242801_dp     , &   ! 7 Bellingshausen Sea   lambda*Gamma = 4.6493e-08
+       1.366851_dp      /)   ! 8 Weddell Sea          lambda*Gamma = 1.7498e-08
+  real(kind=dp), parameter :: mmm_shelf_sector_lambdaw(0:8) = (/ &
+       1.667697_dp     , &   ! 0 Global               whole base: lambda_w*Gamma = 2.8449e-08
+       1.060845_dp     , &   ! 1 Dronning Maud Land   whole base: lambda_w*Gamma = 4.1507e-08
+       1.091007_dp     , &   ! 2 Amery-Prydz Bay      whole base: lambda_w*Gamma = 6.9576e-08
+       1.054351_dp     , &   ! 3 Sabrina-Aurora       whole base: lambda_w*Gamma = 5.9627e-08
+       0.928053_dp     , &   ! 4 George V-Wilkes      whole base: lambda_w*Gamma = 6.2789e-08
+       1.805131_dp     , &   ! 5 Ross Sea             whole base: lambda_w*Gamma = 1.0479e-08
+       1.139248_dp     , &   ! 6 Amundsen Sea         whole base: lambda_w*Gamma = 7.4427e-08
+       1.163527_dp     , &   ! 7 Bellingshausen Sea   whole base: lambda_w*Gamma = 4.3527e-08
+       0.949550_dp      /)   ! 8 Weddell Sea          whole base: lambda_w*Gamma = 1.2156e-08
+! ---- MMM, option 3 (shelf-global) ----
+  real(kind=dp), parameter :: mmm_shelf_global_alpha(0:8) = (/ &
+       1.412234_dp     , &   ! 0 Global               (global)
+       1.412234_dp     , &   ! 1 Dronning Maud Land   (global)
+       1.412234_dp     , &   ! 2 Amery-Prydz Bay      (global)
+       1.412234_dp     , &   ! 3 Sabrina-Aurora       (global)
+       1.412234_dp     , &   ! 4 George V-Wilkes      (global)
+       1.412234_dp     , &   ! 5 Ross Sea             (global)
+       1.412234_dp     , &   ! 6 Amundsen Sea         (global)
+       1.412234_dp     , &   ! 7 Bellingshausen Sea   (global)
+       1.412234_dp      /)   ! 8 Weddell Sea          (global)
+  real(kind=dp), parameter :: mmm_shelf_global_Gamma(0:8) = (/ &
+       1.705908e-08_dp , &   ! 0 Global
+       5.011110e-08_dp , &   ! 1 Dronning Maud Land
+       6.070391e-08_dp , &   ! 2 Amery-Prydz Bay
+       4.898873e-08_dp , &   ! 3 Sabrina-Aurora
+       6.153472e-08_dp , &   ! 4 George V-Wilkes
+       6.662865e-09_dp , &   ! 5 Ross Sea
+       6.532956e-08_dp , &   ! 6 Amundsen Sea
+       3.740965e-08_dp , &   ! 7 Bellingshausen Sea
+       1.394415e-08_dp  /)   ! 8 Weddell Sea
+  real(kind=dp), parameter :: mmm_shelf_global_lambda(0:8) = (/ &
+       1.979433_dp     , &   ! 0 Global               lambda*Gamma = 3.3767e-08
+       1.154975_dp     , &   ! 1 Dronning Maud Land   lambda*Gamma = 5.7877e-08
+       1.159670_dp     , &   ! 2 Amery-Prydz Bay      lambda*Gamma = 7.0396e-08
+       1.201389_dp     , &   ! 3 Sabrina-Aurora       lambda*Gamma = 5.8855e-08
+       1.123631_dp     , &   ! 4 George V-Wilkes      lambda*Gamma = 6.9142e-08
+       2.510084_dp     , &   ! 5 Ross Sea             lambda*Gamma = 1.6724e-08
+       1.198968_dp     , &   ! 6 Amundsen Sea         lambda*Gamma = 7.8328e-08
+       1.242801_dp     , &   ! 7 Bellingshausen Sea   lambda*Gamma = 4.6493e-08
+       1.311055_dp      /)   ! 8 Weddell Sea          lambda*Gamma = 1.8282e-08
+  real(kind=dp), parameter :: mmm_shelf_global_lambdaw(0:8) = (/ &
+       1.566711_dp     , &   ! 0 Global               whole base: lambda_w*Gamma = 2.6727e-08
+       1.051080_dp     , &   ! 1 Dronning Maud Land   whole base: lambda_w*Gamma = 5.2671e-08
+       1.115217_dp     , &   ! 2 Amery-Prydz Bay      whole base: lambda_w*Gamma = 6.7698e-08
+       1.096507_dp     , &   ! 3 Sabrina-Aurora       whole base: lambda_w*Gamma = 5.3716e-08
+       0.940393_dp     , &   ! 4 George V-Wilkes      whole base: lambda_w*Gamma = 5.7867e-08
+       1.791075_dp     , &   ! 5 Ross Sea             whole base: lambda_w*Gamma = 1.1934e-08
+       1.139248_dp     , &   ! 6 Amundsen Sea         whole base: lambda_w*Gamma = 7.4427e-08
+       1.163527_dp     , &   ! 7 Bellingshausen Sea   whole base: lambda_w*Gamma = 4.3527e-08
+       0.919948_dp      /)   ! 8 Weddell Sea          whole base: lambda_w*Gamma = 1.2828e-08
+! the arrays the melt code indexes: (sector 0:8, option 1:3, product 1:2)
+  real(kind=dp), parameter :: sec_alpha(0:8,3,2) = reshape( (/ &
+       waom4_interface_mw_alpha, waom4_shelf_sector_alpha, waom4_shelf_global_alpha, &
+       mmm_interface_mw_alpha, mmm_shelf_sector_alpha, mmm_shelf_global_alpha /), (/ 9, 3, 2 /) )
+  real(kind=dp), parameter :: sec_Gamma(0:8,3,2) = reshape( (/ &
+       waom4_interface_mw_Gamma, waom4_shelf_sector_Gamma, waom4_shelf_global_Gamma, &
+       mmm_interface_mw_Gamma, mmm_shelf_sector_Gamma, mmm_shelf_global_Gamma /), (/ 9, 3, 2 /) )
+  real(kind=dp), parameter :: sec_lambda(0:8,3,2) = reshape( (/ &
+       waom4_interface_mw_lambda, waom4_shelf_sector_lambda, waom4_shelf_global_lambda, &
+       mmm_interface_mw_lambda, mmm_shelf_sector_lambda, mmm_shelf_global_lambda /), (/ 9, 3, 2 /) )
+  real(kind=dp), parameter :: sec_lambdaw(0:8,3,2) = reshape( (/ &
+       waom4_interface_mw_lambdaw, waom4_shelf_sector_lambdaw, waom4_shelf_global_lambdaw, &
+       mmm_interface_mw_lambdaw, mmm_shelf_sector_lambdaw, mmm_shelf_global_lambdaw /), (/ 9, 3, 2 /) )
+! <<< END sector melt coefficients
+#endif
+
+real(dp) :: ramp_up_factor_larmip, ab_anom_larmip_val
+
+!-------- Determine local vs. semi-local parameterization --------
+
+#if (FLOATING_ICE_BASAL_MELTING==6)
+flag_param_semilocal = .true.
+                      ! default is semi-local for the ISMIP6 parameterization
+#elif (FLOATING_ICE_BASAL_MELTING==7)
+flag_param_semilocal = .false.
+                      ! default is local for the ISMIP7 parameterization
+#elif (FLOATING_ICE_BASAL_MELTING==8)
+flag_param_semilocal = .false.
+                      ! the sector relationships take the local thermal forcing
+#endif
+
+#if (FLOATING_ICE_BASAL_MELTING==6 || FLOATING_ICE_BASAL_MELTING==7)
+
+#if (defined(PARAM_LOCAL_SEMILOCAL))
+#if (PARAM_LOCAL_SEMILOCAL==1)
+   flag_param_semilocal = .false.  ! local
+#elif (PARAM_LOCAL_SEMILOCAL==2)
+   flag_param_semilocal = .true.   ! semi-local
+#else
+   errormsg = ' >>> sub_ice_shelf_melting_param_2:' &
+            //         end_of_line &
+            //'        PARAM_LOCAL_SEMILOCAL must be either 1 or 2!'
+   call error(errormsg)
+#endif
+#endif
+
+#endif
+
 !-------- Read file with the thermal forcing data of the ocean --------
 
-n_year_CE_bas_melt = n_year_CE
+if (TF_BM_TIME_MIN > TF_BM_TIME_MAX) then
+   errormsg = ' >>> sub_ice_shelf_melting_param_2:' &
+            //         end_of_line &
+            //'        TF_BM_TIME_MIN > TF_BM_TIME_MAX!'
+   call error(errormsg)
+end if
 
-if (n_year_CE_bas_melt < TF_BM_TIME_MIN) then
-   n_year_CE_bas_melt = TF_BM_TIME_MIN
-else if (n_year_CE_bas_melt > TF_BM_TIME_MAX) then
-   n_year_CE_bas_melt = TF_BM_TIME_MAX
+n_year_CE_tf_bm = n_year_CE
+
+if (n_year_CE_tf_bm < TF_BM_TIME_MIN) then
+   n_year_CE_tf_bm = TF_BM_TIME_MIN
+else if (n_year_CE_tf_bm > TF_BM_TIME_MAX) then
+   n_year_CE_tf_bm = TF_BM_TIME_MAX
 end if
 
 if ( firstcall%sub_ice_shelf_melting_param_2 &
-     .or.(n_year_CE_bas_melt /= n_year_CE_bas_melt_save) ) then
+     .or.(n_year_CE_tf_bm /= n_year_CE_tf_bm_save) ) then
 
-   write(ch_year_CE, '(i0)') n_year_CE_bas_melt
+   write(ch_year_CE, '(i0)') n_year_CE_tf_bm
 
    if ( (trim(adjustl(TF_BM_FILES)) /= 'none') &
         .and. &
@@ -748,10 +1174,31 @@ if ( firstcall%sub_ice_shelf_melting_param_2 &
          call error(errormsg)
       end if
 
-      call check( nf90_inq_varid(ncid, 'z', ncv) )
+      istat = nf90_inq_varid(ncid, 'z', ncv)
+      if (istat /= nf90_noerr) then
+         errormsg = ' >>> sub_ice_shelf_melting_param_2:' &
+                  //                end_of_line &
+                  //'               Error when inquiring the variable' &
+                  //                end_of_line &
+                  //'               for the vertical coordinate!'
+         call error(errormsg)
+      end if
+
       call check( nf90_get_var(ncid, ncv, z_tf_bm) )
 
-      call check( nf90_inq_varid(ncid, 'thermal_forcing', ncv), thisroutine )
+      istat1 = nf90_inq_varid(ncid, 'thermal_forcing', ncv)
+      if (istat1 /= nf90_noerr) then
+         istat2 = nf90_inq_varid(ncid, 'tf', ncv)
+         if (istat2 /= nf90_noerr) then
+            errormsg = ' >>> sub_ice_shelf_melting_param_2:' &
+                     //                end_of_line &
+                     //'               Error when inquiring the variable' &
+                     //                end_of_line &
+                     //'               for the thermal forcing!'
+            call error(errormsg)
+         end if
+      end if
+
       call check( nf90_get_var(ncid, ncv, tf_bm_aux), thisroutine )
 
       call check( nf90_close(ncid), thisroutine )
@@ -766,11 +1213,17 @@ if ( firstcall%sub_ice_shelf_melting_param_2 &
       do i=0, IMAX
       do j=0, JMAX
       do n=0, NZ_TF_BM
-         if (isnan(tf_bm_aux(i,j,n))) then
-            tf_bm(n,j,i) = no_value_neg_2
-         else
-            tf_bm(n,j,i) = tf_bm_aux(i,j,n)
-         end if
+
+         tf_bm(n,j,i) = tf_bm_aux(i,j,n)
+
+         if (tf_bm(n,j,i) > r_no_value_pos_1) &
+            tf_bm(n,j,i) = r_no_value_neg_2
+
+         if (isnan(tf_bm(n,j,i))) &
+            tf_bm(n,j,i) = r_no_value_neg_2
+               !%% \!/ 'isnan' checks don't work reliably
+               !%%     when using aggressive maths optimization \!/
+
       end do
       end do
       end do
@@ -812,13 +1265,175 @@ if ( firstcall%sub_ice_shelf_melting_param_2 &
 
 end if
 
-!  ------ Save value of n_year_CE_bas_melt
+!  ------ Save value of n_year_CE_tf_bm
 
-n_year_CE_bas_melt_save = n_year_CE_bas_melt
+n_year_CE_tf_bm_save = n_year_CE_tf_bm
+
+!-------- Read file with the salinity data of the ocean --------
+
+#if (FLOATING_ICE_BASAL_MELTING==7)
+
+if (SO_BM_TIME_MIN > SO_BM_TIME_MAX) then
+   errormsg = ' >>> sub_ice_shelf_melting_param_2:' &
+            //         end_of_line &
+            //'        SO_BM_TIME_MIN > SO_BM_TIME_MAX!'
+   call error(errormsg)
+end if
+
+n_year_CE_so_bm = n_year_CE
+
+if (n_year_CE_so_bm < SO_BM_TIME_MIN) then
+   n_year_CE_so_bm = SO_BM_TIME_MIN
+else if (n_year_CE_so_bm > SO_BM_TIME_MAX) then
+   n_year_CE_so_bm = SO_BM_TIME_MAX
+end if
+
+if ( firstcall%sub_ice_shelf_melting_param_2 &
+     .or.(n_year_CE_so_bm /= n_year_CE_so_bm_save) ) then
+
+   write(ch_year_CE, '(i0)') n_year_CE_so_bm
+
+   if ( (trim(adjustl(SO_BM_FILES)) /= 'none') &
+        .and. &
+        (trim(adjustl(SO_BM_FILES)) /= 'None') &
+        .and. &
+        (trim(adjustl(SO_BM_FILES)) /= 'NONE') ) then
+
+!  ------ Read data from file
+
+      filename_with_path = trim(SO_BM_DIR)//'/'// &
+                           trim(SO_BM_FILES)//trim(ch_year_CE)//'.nc'
+
+      ios = nf90_open(trim(filename_with_path), NF90_NOWRITE, ncid)
+
+      if (ios /= nf90_noerr) then
+         errormsg = ' >>> sub_ice_shelf_melting_param_2:' &
+                  //                end_of_line &
+                  //'               Error when opening the file' &
+                  //                end_of_line &
+                  //'               for the salinity of the ocean!'
+         call error(errormsg)
+      end if
+
+      istat = nf90_inq_varid(ncid, 'z', ncv)
+      if (istat /= nf90_noerr) then
+         errormsg = ' >>> sub_ice_shelf_melting_param_2:' &
+                  //                end_of_line &
+                  //'               Error when inquiring the variable' &
+                  //                end_of_line &
+                  //'               for the vertical coordinate!'
+         call error(errormsg)
+      end if
+
+      call check( nf90_get_var(ncid, ncv, z_so_bm) )
+
+      istat1 = nf90_inq_varid(ncid, 'salinity', ncv)
+      if (istat1 /= nf90_noerr) then
+         istat2 = nf90_inq_varid(ncid, 'so', ncv)
+         if (istat2 /= nf90_noerr) then
+            errormsg = ' >>> sub_ice_shelf_melting_param_2:' &
+                     //                end_of_line &
+                     //'               Error when inquiring the variable' &
+                     //                end_of_line &
+                     //'               for the salinity!'
+            call error(errormsg)
+         end if
+      end if
+
+      call check( nf90_get_var(ncid, ncv, so_bm_aux), thisroutine )
+
+      call check( nf90_close(ncid), thisroutine )
+
+!  ------ Ensure positive depth values
+
+      if ( (z_so_bm(0) < eps_dp).and.(z_so_bm(NZ_SO_BM) < eps_dp) ) &
+         z_so_bm = -z_so_bm
+
+!  ------ Swap indices -> SICOPOLIS standard
+
+      do i=0, IMAX
+      do j=0, JMAX
+      do n=0, NZ_SO_BM
+
+         so_bm(n,j,i) = so_bm_aux(i,j,n)
+
+         if ( (so_bm(n,j,i) > r_no_value_pos_2) &
+              .or. &
+              (so_bm(n,j,i) < 0.0_dp) ) then
+            so_bm(n,j,i) = so_bm_default
+         end if
+
+      end do
+      end do
+      end do
+
+!  ------ Check consistency of the depth (z_so_bm) data
+
+#if !defined(ALLOW_TAPENADE) /* Normal */
+
+      if (.not.(approx_equal(z_so_bm(0), ZMIN_SO_BM, eps_sp_dp))) then
+         errormsg = ' >>> sub_ice_shelf_melting_param_2:' &
+                  //         end_of_line &
+                  //'        Inconsistency between' &
+                  //         end_of_line &
+                  //'        read z_so_bm data' &
+                  //         end_of_line &
+                  //'        and parameter ZMIN_SO_BM!'
+         call error(errormsg)
+      end if
+
+      if (.not.(approx_equal(z_so_bm(NZ_SO_BM)-z_so_bm(0), &
+                             NZ_SO_BM*DZ_SO_BM, eps_sp_dp))) then
+         errormsg = ' >>> sub_ice_shelf_melting_param_2:' &
+                  //         end_of_line &
+                  //'        Inconsistency between' &
+                  //         end_of_line &
+                  //'        read z_so_bm data' &
+                  //         end_of_line &
+                  //'        and parameters NZ_SO_BM, DZ_SO_BM!'
+         call error(errormsg)
+      end if
+
+#endif /* Normal */
+
+   else   ! ( trim(adjustl(SO_BM_FILES)) == 'none' or 'None' or 'NONE' )
+
+!  ------ Use present-day data
+
+      so_bm_aux = 0.0_dp
+      so_bm     = so_bm_present
+      z_so_bm   = z_so_bm_present
+
+   end if
+
+end if
+
+!  ------ Save value of n_year_CE_so_bm
+
+n_year_CE_so_bm_save = n_year_CE_so_bm
+
+#endif
 
 !-------- Parameters for the parameterization --------
 
-cst_bm = ((rhosw_bm*cpw_bm)/(rhoi_bm*Lf_bm))**2   ! (1/K2)
+#if (FLOATING_ICE_BASAL_MELTING==6)
+slope_mean = 0.0_dp   ! dummy value
+#elif (FLOATING_ICE_BASAL_MELTING==7)
+#if (defined(SLOPE_MEAN_ICE_DRAFT))
+slope_mean = SLOPE_MEAN_ICE_DRAFT
+#else
+errormsg = ' >>> sub_ice_shelf_melting_param_2:' &
+         //         end_of_line &
+         //'        SLOPE_MEAN_ICE_DRAFT must be defined!'
+#endif
+#endif
+
+#if (FLOATING_ICE_BASAL_MELTING==6)
+cst_bm = ((rhosw_bm*cpw_bm)/(rhoi_bm*Lf_bm))**2   ! 1/K2
+#elif (FLOATING_ICE_BASAL_MELTING==7)
+cst_bm = (rhosw_bm/rhoi_bm)*(cpw_bm/Lf_bm)**2     ! 1/K2
+cst_bm = cst_bm * (0.5_dp*G/abs(coriolis_par_bm)) ! (m/s)/K2
+#endif
 
 #if (!defined(N_BM_REGIONS) || N_BM_REGIONS<=1)
 n_bm_regions = 1
@@ -826,10 +1441,54 @@ n_bm_regions = 1
 n_bm_regions = N_BM_REGIONS
 #endif
 
+#if (FLOATING_ICE_BASAL_MELTING==8)
+
+#if (defined(BM_SECTOR_PRODUCT))
+i_product = BM_SECTOR_PRODUCT
+#else
+i_product = 1   ! WAOM4
+#endif
+#if (defined(BM_SECTOR_DRIVING))
+errormsg = ' >>> sub_ice_shelf_melting_param_2: ' &
+              //'BM_SECTOR_DRIVING was removed; use BM_SECTOR_APPROACH 1 to 3!'
+call error(errormsg)
+#endif
+#if (defined(BM_SECTOR_APPROACH))
+i_approach = BM_SECTOR_APPROACH
+#else
+i_approach = 3   ! shelf-global: the ISMIP6-style thermal forcing read by this routine, global alpha_cs
+#endif
+#if (defined(BM_SECTOR_CALIB))
+i_calib = BM_SECTOR_CALIB
+#else
+if (i_approach == 1) then
+   i_calib = 1   ! fitted cells: the ice-base option predicts nothing where TF <= 0
+else
+   i_calib = 2   ! whole base: the shelf options predict melt wherever the shelf driving is positive
+end if
+#endif
+#if (defined(DELTA_TF_SECTOR))
+delta_tf_sector = DELTA_TF_SECTOR
+#else
+delta_tf_sector = 0.0_dp
+#endif
+if ((i_product < 1).or.(i_product > 2).or.(i_approach < 1).or.(i_approach > 3) &
+    .or.(i_calib < 1).or.(i_calib > 2)) then
+   errormsg = ' >>> sub_ice_shelf_melting_param_2: ' &
+                 //'BM_SECTOR_PRODUCT must be 1 or 2, BM_SECTOR_APPROACH 1 to 3, BM_SECTOR_CALIB 1 or 2!'
+   call error(errormsg)
+end if
+
+#else   /* FLOATING_ICE_BASAL_MELTING==6 or 7 */
+
 #if (defined(GAMMA0_BM))
+#if (FLOATING_ICE_BASAL_MELTING==6)
   gamma0_bm_aux = GAMMA0_BM
   gamma0_bm_aux = gamma0_bm_aux *sec2year*(rhofw_bm/rhoi_bm)
                                 ! m/a water equiv. -> m/s ice equiv.
+#elif (FLOATING_ICE_BASAL_MELTING==7)
+  gamma0_bm_aux = GAMMA0_BM     ! dimensionless parameter
+#endif
 #else
   errormsg = ' >>> sub_ice_shelf_melting_param_2: GAMMA0_BM must be defined!'
   call error(errormsg)
@@ -859,11 +1518,13 @@ do j=0, JMAX
 end do
 end do
 
+#endif   /* FLOATING_ICE_BASAL_MELTING==6 / 7 / 8 */
+
 !-------- Local thermal forcing --------
 
-dz_inv = 1.0_dp/DZ_TF_BM
+dz_tf_inv = 1.0_dp/DZ_TF_BM
 
-tf_bm_no_value_neg = 0.999_dp*no_value_neg_2
+tf_bm_no_value_neg = 0.999_dp*r_no_value_neg_2
 
 tf_bm_local = 1.0_dp   ! default value
 
@@ -881,7 +1542,7 @@ do j=0, JMAX
             draft = max((z_sl(j,i)-zb(j,i)), 0.0_dp)
          end if
 
-         real_n = (draft-ZMIN_TF_BM)*dz_inv
+         real_n = (draft-ZMIN_TF_BM)*dz_tf_inv
          ninf   = floor(real_n)
          nsup   = ninf+1
 
@@ -893,7 +1554,7 @@ do j=0, JMAX
                  (tf_bm(nsup,j,i) > tf_bm_no_value_neg) &
                ) &
                tf_bm_local(j,i) = tf_bm(ninf,j,i) &
-                                    + ((draft-z_tf_bm(ninf))*dz_inv) &
+                                    + ((draft-z_tf_bm(ninf))*dz_tf_inv) &
                                       *(tf_bm(nsup,j,i)-tf_bm(ninf,j,i))
 
          else if (ninf < 0) then
@@ -924,31 +1585,88 @@ end do
 tf_bm_ave = 0.0_dp   ! initialization
 sum_weigh = 0.0_dp   ! initialization
 
+if (flag_param_semilocal) then
+
+   do i=0, IMAX
+   do j=0, JMAX
+
+      if (mask(j,i)==3) then   ! floating ice
+
+         n = n_bm_region(j,i)
+
+         weigh        = cell_area(j,i)
+         tf_bm_ave(n) = tf_bm_ave(n) + weigh*tf_bm_local(j,i)
+         sum_weigh(n) = sum_weigh(n) + weigh
+
+      end if
+
+   end do
+   end do
+
+   do n=1, n_bm_regions
+
+      if (sum_weigh(n) > eps_dp) then
+         tf_bm_ave(n) = tf_bm_ave(n)/sum_weigh(n)
+      else
+         tf_bm_ave(n) = 1.0_dp   ! default value
+      end if
+
+   end do
+
+end if
+
+!-------- Local salinity --------
+
+#if (FLOATING_ICE_BASAL_MELTING==7)
+
+dz_so_inv = 1.0_dp/DZ_SO_BM
+
+so_bm_local = so_bm_default   ! initialization by default value
+
 do i=0, IMAX
 do j=0, JMAX
 
-   if (mask(j,i)==3) then   ! floating ice
+   if ( (mask(j,i)==2).or.(mask(j,i)==3) ) then
+                                                ! floating ice or ocean
 
-      n = n_bm_region(j,i)
+      if ( zl(j,i) > z_abyssal ) then   ! continental shelf
 
-      weigh        = cell_area(j,i)
-      tf_bm_ave(n) = tf_bm_ave(n) + weigh*tf_bm_local(j,i)
-      sum_weigh(n) = sum_weigh(n) + weigh
+         if (mask(j,i)==2) then   ! ocean
+            draft = 0.0_dp
+         else if (mask(j,i)==3) then   ! floating ice
+            draft = max((z_sl(j,i)-zb(j,i)), 0.0_dp)
+         end if
+
+         real_n = (draft-ZMIN_SO_BM)*dz_so_inv
+         ninf   = floor(real_n)
+         nsup   = ninf+1
+
+         if ((ninf >= 0).and.(nsup <= NZ_SO_BM)) then
+
+            so_bm_local(j,i) = so_bm(ninf,j,i) &
+                                 + ((draft-z_so_bm(ninf))*dz_so_inv) &
+                                   *(so_bm(nsup,j,i)-so_bm(ninf,j,i))
+
+         else if (ninf < 0) then
+
+            ninf = 0
+            so_bm_local(j,i) = so_bm(ninf,j,i)
+
+         else   ! nsup > NZ_SO_BM
+
+            nsup = NZ_SO_BM
+            so_bm_local(j,i) = so_bm(nsup,j,i)
+
+         end if
+
+      end if
 
    end if
 
 end do
 end do
 
-do n=1, n_bm_regions
-
-   if (sum_weigh(n) > eps_dp) then
-      tf_bm_ave(n) = tf_bm_ave(n)/sum_weigh(n)
-   else
-      tf_bm_ave(n) = 1.0_dp   ! default value
-   end if
-
-end do
+#endif
 
 !-------- Computation of the sub-ice-shelf melting rate --------
 
@@ -964,16 +1682,55 @@ do j=0, JMAX
 
          n = n_bm_region(j,i)
 
+         if (flag_param_semilocal) then
+            tf_bm_help = tf_bm_ave(n)
+         else
+            tf_bm_help = tf_bm_local(j,i)
+         end if
+
+#if (FLOATING_ICE_BASAL_MELTING==6)
+
          Q_bm(j,i) = gamma0_bm(j,i)*cst_bm &
                         *(tf_bm_local(j,i)+delta_tf_bm(j,i)) &
-                        *abs(tf_bm_ave(n)+delta_tf_bm(j,i))
+                        *abs(tf_bm_help+delta_tf_bm(j,i))
+
+#elif (FLOATING_ICE_BASAL_MELTING==7)
+
+         Q_bm(j,i) = (gamma0_bm(j,i)*sin(slope_mean)*cst_bm) &
+                        *(beta_s_bm*so_bm_local(j,i)) &
+                        *(tf_bm_local(j,i)+delta_tf_bm(j,i)) &
+                        *abs(tf_bm_help+delta_tf_bm(j,i))
+
+#elif (FLOATING_ICE_BASAL_MELTING==8)
+
+!    ---- Sector-wise power relationship Q_bm = lambda*Gamma*TF^alpha
+!         (m/s ice equivalent; TF <= 0 gives no melt, no refreezing predicted)
+
+#if (defined(BM_SECTOR_GLOBAL) && BM_SECTOR_GLOBAL==1)
+         n_sector = 0
+#else
+         lon_d = lambda(j,i) *rad2deg
+         lat_d = phi(j,i)    *rad2deg
+         n_sector = sector_from_lon_lat(lon_d, lat_d)
+#endif
+
+         tf_sector = max(tf_bm_local(j,i)+delta_tf_sector, 0.0_dp)
+
+         if (i_calib == 2) then
+            lam_sector_use = sec_lambdaw(n_sector,i_approach,i_product)
+         else
+            lam_sector_use = sec_lambda(n_sector,i_approach,i_product)
+         end if
+         Q_bm(j,i) = lam_sector_use &
+                     *sec_Gamma(n_sector,i_approach,i_product) &
+                     *tf_sector**sec_alpha(n_sector,i_approach,i_product)
+
+#endif
 
          if ((mask(j,i)==2).and.(Q_bm(j,i) < 0.0_dp)) Q_bm(j,i) = 0.0_dp
                                      ! avoid negative values for the open ocean
 
 !    ---- Correction for ISMIP6 InitMIP
-
-#if (defined(ANT)) /* Antarctic ice sheet */
 
          if (flag_initmip_abmb) then
 
@@ -990,18 +1747,36 @@ do j=0, JMAX
 
          end if
 
-#endif
-
-!    ---- Correction for ISMIP6 LARMIP
-
-#if (defined(ANT)) /* Antarctic ice sheet */
+!    ---- Correction for ISMIP6/7 LARMIP
 
          if (flag_larmip) then
-            n         = n_larmip_region(j,i)
-            Q_bm(j,i) = Q_bm(j,i) + ab_anom_larmip(n)
-         end if
+
+            n = n_larmip_region(j,i)
+
+            ab_anom_larmip_val = ab_anom_larmip(n)
+
+#if (defined(TIME_RAMP_UP_LARMIP))
+
+            if ( (TIME_RAMP_UP_LARMIP > eps_dp) &
+                 .and. &
+                 ((time_in_years-(TIME_INIT0)) < (TIME_RAMP_UP_LARMIP)) ) then
+
+               ramp_up_factor_larmip = (time_in_years-(TIME_INIT0)) &
+                                       /(TIME_RAMP_UP_LARMIP)
+
+               ramp_up_factor_larmip = max(min(ramp_up_factor_larmip, &
+                                               1.0_dp), 0.0_dp)
+                                               ! constrain to interval [0,1]
+
+               ab_anom_larmip_val = ab_anom_larmip_val * ramp_up_factor_larmip
+
+            end if
 
 #endif
+
+            Q_bm(j,i) = Q_bm(j,i) + ab_anom_larmip_val
+
+         end if
 
 !  ------ Melting rate over abyssal ocean
 
@@ -1020,18 +1795,79 @@ end do
 if (firstcall%sub_ice_shelf_melting_param_2) &
     firstcall%sub_ice_shelf_melting_param_2 = .false.
 
-#else   /* not (defined(ANT) && FLOATING_ICE_BASAL_MELTING==6) */
+#else   /* not (defined(ANT) && FLOATING_ICE_BASAL_MELTING==6, 7 or 8) */
 
 errormsg = ' >>> sub_ice_shelf_melting_param_2:' &
          //          end_of_line &
          //'         Routine only valid for Antarctica' &
          //          end_of_line &
-         //'         and FLOATING_ICE_BASAL_MELTING==6!'
+         //'         and FLOATING_ICE_BASAL_MELTING==6, 7 or 8!'
 call error(errormsg)
 
 #endif
 
 end subroutine sub_ice_shelf_melting_param_2
+
+#if (FLOATING_ICE_BASAL_MELTING==8)
+! >>> BEGIN sector helper routines
+!-------------------------------------------------------------------------------
+!> Sector ids 1..8 from longitude/latitude in degrees, the box logic of
+!! classify_sectors.m of the analysis pipeline (first match wins, the rest is
+!! the Weddell Sea): 1 Dronning Maud Land, 2 Amery-Prydz Bay, 3 Sabrina-Aurora,
+!! 4 George V-Wilkes, 5 Ross Sea, 6 Amundsen Sea, 7 Bellingshausen Sea,
+!! 8 Weddell Sea.
+!-------------------------------------------------------------------------------
+function sector_from_lon_lat(lon_in, lat_d) result(n_sector)
+
+implicit none
+
+real(dp), intent(in) :: lon_in, lat_d
+integer(i4b)         :: n_sector
+
+real(dp) :: lon_d
+
+#if !defined(ALLOW_TAPENADE) /* Normal */
+lon_d = modulo(lon_in+180.0_dp, 360.0_dp)-180.0_dp
+                                  ! mapping to interval
+                                  ! [-180 deg, +180 deg)
+#else /* Tapenade */
+lon_d = (lon_in+180.0_sp) &
+           - ((360.0_sp * int(lon_in+180.0_sp)/360.0_sp)) - 180.0_sp
+#endif /* Normal vs. Tapenade */
+
+if ((lon_d>=-10.0_dp).and.(lon_d<60.0_dp)) then
+   n_sector = 1                          ! Dronning Maud Land
+else if ((lon_d>=60.0_dp).and.(lon_d<80.0_dp)) then
+   n_sector = 2                          ! Amery/Prydz Bay
+else if ((lon_d>=80.0_dp).and.(lon_d<130.0_dp)) then
+   n_sector = 3                          ! Sabrina Coast/Aurora subglacial basin
+else if ( ((lon_d>=130.0_dp).and.(lon_d<159.0_dp)) &
+          .or. &
+          ((lon_d>=159.0_dp).and.(lon_d<170.0_dp) &
+                            .and.(lat_d>=-72.0_dp)) ) then
+   n_sector = 4                          ! George V Coast/Wilkes subglacial basin
+else if ( (lon_d>=159.0_dp) &
+          .or. &
+          (lon_d<-140.0_dp) &
+          .or. &
+          ((lon_d>=-140.0_dp).and.(lon_d<-120.0_dp) &
+                             .and.(lat_d<-77.0_dp)) ) then
+   n_sector = 5                          ! Ross Sea
+else if ( ((lon_d>=-140.0_dp).and.(lon_d<-120.0_dp) &
+                             .and.(lat_d>=-77.0_dp)) &
+          .or. &
+          ((lon_d>=-120.0_dp).and.(lon_d<-90.0_dp)) ) then
+   n_sector = 6                          ! Amundsen Sea
+else if ( ((lon_d>=-90.0_dp).and.(lon_d<-66.0_dp) &
+                            .and.(lat_d>=-74.0_dp)) ) then
+   n_sector = 7                          ! Bellingshausen Sea
+else
+   n_sector = 8                          ! Weddell Sea
+end if
+
+end function sector_from_lon_lat
+! <<< END sector helper routines
+#endif
 
 !-------------------------------------------------------------------------------
 

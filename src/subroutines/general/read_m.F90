@@ -117,6 +117,7 @@ contains
   real(sp), dimension(0:IMAX,0:JMAX) :: lambda_conv, phi_conv, &
               lon_conv, lat_conv, &
               cell_area_conv, &
+              sftgif_conv, sftgrf_conv, sftflf_conv, &
               temp_maat_conv, temp_s_conv, accum_conv, &
               snowfall_conv, rainfall_conv, pdd_conv, & 
               as_perp_conv, as_perp_apl_conv, smb_corr_conv, &
@@ -133,7 +134,7 @@ contains
               vx_b_g_conv, vy_b_g_conv, vz_b_conv, vh_b_conv, &
               vx_s_g_conv, vy_s_g_conv, vz_s_conv, vh_s_conv, &
               vx_m_g_conv, vy_m_g_conv,            vh_m_conv, &
-              temp_b_conv, temph_b_conv, &
+              temp_b_conv, temph_b_conv, dtemp_dz_b_conv, temp_mean_conv, &
               tau_dr_conv, tau_b_conv, &
               p_b_w_conv, q_w_conv, q_w_x_conv, q_w_y_conv, H_w_conv, &
               q_gl_g_conv, &
@@ -336,6 +337,39 @@ contains
                 //'                  not available in read nc file.'
      call warning(warningmsg)
      cell_area_conv = 0.0_sp
+  end if
+
+  istat = nf90_inq_varid(ncid, 'sftgif', ncv)
+  if (istat == nf90_noerr) then
+     call check( nf90_get_var(ncid, ncv, sftgif_conv) )
+  else
+     warningmsg = ' >>> read_tms_nc: Variable ''sftgif'' ' &
+                //                   end_of_line &
+                //'                  not available in read nc file.'
+     call warning(warningmsg)
+     sftgif_conv = -9.999e+03_sp   ! negative dummy value
+  end if
+
+  istat = nf90_inq_varid(ncid, 'sftgrf', ncv)
+  if (istat == nf90_noerr) then
+     call check( nf90_get_var(ncid, ncv, sftgrf_conv) )
+  else
+     warningmsg = ' >>> read_tms_nc: Variable ''sftgrf'' ' &
+                //                   end_of_line &
+                //'                  not available in read nc file.'
+     call warning(warningmsg)
+     sftgrf_conv = -9.999e+03_sp   ! negative dummy value
+  end if
+
+  istat = nf90_inq_varid(ncid, 'sftflf', ncv)
+  if (istat == nf90_noerr) then
+     call check( nf90_get_var(ncid, ncv, sftflf_conv) )
+  else
+     warningmsg = ' >>> read_tms_nc: Variable ''sftflf'' ' &
+                //                   end_of_line &
+                //'                  not available in read nc file.'
+     call warning(warningmsg)
+     sftflf_conv = -9.999e+03_sp   ! negative dummy value
   end if
 
   istat = nf90_inq_varid(ncid, 'temp_maat', ncv)
@@ -949,6 +983,28 @@ contains
      call error(errormsg)
   end if
 
+  istat = nf90_inq_varid(ncid, 'dtemp_dz_b', ncv)
+  if (istat == nf90_noerr) then
+     call check( nf90_get_var(ncid, ncv, dtemp_dz_b_conv) )
+  else
+     warningmsg = ' >>> read_tms_nc: Variable ''dtemp_dz_b'' ' &
+                //                   end_of_line &
+                //'                  not available in read nc file.'
+     call warning(warningmsg)
+     dtemp_dz_b_conv = 0.0_sp
+  end if
+
+  istat = nf90_inq_varid(ncid, 'temp_mean', ncv)
+  if (istat == nf90_noerr) then
+     call check( nf90_get_var(ncid, ncv, temp_mean_conv) )
+  else
+     warningmsg = ' >>> read_tms_nc: Variable ''temp_mean'' ' &
+                //                   end_of_line &
+                //'                  not available in read nc file.'
+     call warning(warningmsg)
+     temp_mean_conv = 0.0_sp
+  end if
+
   istat = nf90_inq_varid(ncid, 'tau_dr', ncv)
   if (istat == nf90_noerr) then
      call check( nf90_get_var(ncid, ncv, tau_dr_conv) )
@@ -1411,6 +1467,11 @@ contains
         kc_cts(j,i)   = kc_cts_conv(i,j)
 
 #if (!defined(ALLOW_TAPENADE) && !defined(ALLOW_GRDCHK) && !defined(ALLOW_NODIFF)) /* NORMAL */
+! SSG : Computed using calls to calc_thk_m subroutines in every time step later. Derive from the mask array, purely diagnostic.
+        sftgif(j,i) = real(sftgif_conv(i,j),dp)
+        sftgrf(j,i) = real(sftgrf_conv(i,j),dp)
+        sftflf(j,i) = real(sftflf_conv(i,j),dp)
+
 ! SSG : Computed using call to boundary in sico_init later. as_perp_apl does give a slightly different value though.
         temp_maat(j,i)   = real(temp_maat_conv(i,j),dp)
         temp_s(j,i)      = real(temp_s_conv(i,j),dp)
@@ -1516,8 +1577,10 @@ contains
         vy_s_g(j,i)  = real(vy_s_g_conv(i,j),dp)*sec2year
         vz_s(j,i)    = real(vz_s_conv(i,j),dp)*sec2year
 ! SSG : Computed using calls to calc_temp_melt and calc_temp_bas in sico_init later.
-        temp_b(j,i)  = real(temp_b_conv(i,j),dp)
-        temph_b(j,i) = real(temph_b_conv(i,j),dp)
+        temp_b(j,i)     = real(temp_b_conv(i,j),dp)
+        temph_b(j,i)    = real(temph_b_conv(i,j),dp)
+        dtemp_dz_b(j,i) = real(dtemp_dz_b_conv(i,j),dp)
+        temp_mean(j,i)  = real(temp_mean_conv(i,j),dp)
 ! SSG : Computed using calls to calc_pressure_water_bas in sico_init later.
         p_b_w(j,i)   = real(p_b_w_conv(i,j),dp)
 ! SSG : Computed using calls to calc_thk_water_bas in sico_init later.
@@ -1526,6 +1589,7 @@ contains
         q_w_y(j,i)   = real(q_w_y_conv(i,j),dp)*sec2year
         H_w(j,i)     = real(H_w_conv(i,j),dp)
 ! SSG : Computed using calls to various velocity subroutines in sico_init later.
+        q_gl_g(j,i)  = real(q_gl_g_conv(i,j),dp)*sec2year
         ratio_sl_sia_x(j,i) = real(ratio_sl_sia_x_conv(i,j),dp)
         ratio_sl_sia_y(j,i) = real(ratio_sl_sia_y_conv(i,j),dp)
         ratio_sl_sia(j,i)   = real(ratio_sl_sia_conv(i,j),dp)
@@ -2066,6 +2130,8 @@ contains
   !     ncid:      ID of the output file
   !     ncv:       Variable ID
 
+  character(len=64), parameter :: thisroutine = 'read_2d_input'
+
   character(len=  8) :: ch_imax
   character(len=128) :: fmt4
 
@@ -2123,21 +2189,21 @@ contains
      end if
 
      if ((n_var_type==0).and.(flag_nc_mm)) then
-        call check( nf90_get_var(ncid, ncv, r_aux_conv_mm) )
+        call check( nf90_get_var(ncid, ncv, r_aux_conv_mm), thisroutine )
      else if ((n_var_type==0).and.(.not.flag_nc_mm)) then
-        call check( nf90_get_var(ncid, ncv, r_aux_conv) )
+        call check( nf90_get_var(ncid, ncv, r_aux_conv), thisroutine )
      else if (n_var_type==1) then
-        call check( nf90_get_var(ncid, ncv, r_aux_conv) )
+        call check( nf90_get_var(ncid, ncv, r_aux_conv), thisroutine )
      else if (n_var_type==2) then
-        call check( nf90_get_var(ncid, ncv, n_aux_conv) )
+        call check( nf90_get_var(ncid, ncv, n_aux_conv), thisroutine )
      else if (n_var_type==3) then
-        call check( nf90_get_var(ncid, ncv, mask_aux_conv) )
+        call check( nf90_get_var(ncid, ncv, mask_aux_conv), thisroutine )
      else
         errormsg = ' >>> read_2d_input: n_var_type must be between 0 and 3!'
         call error(errormsg)
      end if
 
-     call check( nf90_close(ncid) )
+     call check( nf90_close(ncid), thisroutine )
 
   else   ! ASCII file
 
@@ -2475,8 +2541,8 @@ contains
 
 #elif (FLOW_LAW==4)
 
-     ! RF_scale = (strain_rate_scale/year2sec_aux)/stress_dev_scale
-     RF_scale = 1.0_dp   ! no scaling required
+     RF_scale = 1.0_dp
+                ! no scaling required, dimensionless rate factor will be used
 
 #endif
 

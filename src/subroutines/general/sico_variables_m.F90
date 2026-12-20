@@ -74,12 +74,6 @@ integer(i4b), dimension(0:JMAX,0:IMAX) :: mask_region
    !!  2: WAIS,
    !!  3: AP
 
-logical :: flag_calc_temp
-   !! Flag for computation of the temperature, water content,
-   !! age and flow enhancement factor during an integration step:
-   !!   .true.: temperature etc. computed,
-   !!  .false.: temperature etc. not computed
-
 logical, dimension(0:JMAX,0:IMAX) :: flag_inner_point
    !! Inner-point flag:
    !!   .true.: inner point,
@@ -184,6 +178,21 @@ logical, dimension(0:JMAX,0:IMAX) :: flag_shelfy_stream
    !!           and at least one neighbour on the
    !!           staggered grid is a shelfy stream point,
    !!  .false.: otherwise
+
+logical, dimension(0:JMAX,0:IMAX) :: flag_iceberg
+   !! Detached iceberg flag:
+   !!   .true.: detached icebergs,
+   !!           interpreted as unresolved calving events,
+   !!  .false.: otherwise
+
+real(dp), dimension(0:JMAX,0:IMAX) :: sftgif
+   !! Ice (grounded or floating) area fraction
+
+real(dp), dimension(0:JMAX,0:IMAX) :: sftgrf
+   !! Grounded ice area fraction
+
+real(dp), dimension(0:JMAX,0:IMAX) :: sftflf
+   !! Floating ice area fraction
 
 real(dp), dimension(0:IMAX) :: xi
    !! Coordinate xi (= x) of grid point i
@@ -392,6 +401,9 @@ integer(i4b), dimension(0:JMAX,0:IMAX) :: n_slide_region
 integer(i4b), dimension(0:JMAX,0:IMAX) :: n_bm_region
    !! Regions for ice shelf basal melting
 
+integer(i4b), dimension(0:JMAX,0:IMAX) :: n_sgd_region
+   !! Regions for subglacial discharge
+
 real(dp), dimension(0:JMAX,0:IMAX) :: p_weert
    !! Weertman exponent for the basal shear stress
 
@@ -533,6 +545,12 @@ real(dp), dimension(0:JMAX,0:IMAX) :: temp_b
 real(dp), dimension(0:JMAX,0:IMAX) :: temph_b
    !! Basal temperature relative to the pressure melting point
 
+real(dp), dimension(0:JMAX,0:IMAX) :: dtemp_dz_b
+   !! Vertical temperature gradient at the base
+
+real(dp), dimension(0:JMAX,0:IMAX) :: temp_mean
+   !! Mean (depth-averaged) temperature
+
 real(dp), dimension(0:JMAX,0:IMAX) :: Q_bm
    !! Basal melting rate
 
@@ -607,6 +625,12 @@ real(dp), dimension(0:JMAX,0:IMAX) :: calving
 
 real(dp), dimension(0:JMAX,0:IMAX) :: calving_apl
    !! Applied calving rate of grounded and floating ice
+
+real(dp), dimension(0:JMAX,0:IMAX) :: frontal_melting
+   !! Frontal melting rate
+
+real(dp), dimension(0:JMAX,0:IMAX) :: frontal_melting_apl
+   !! Applied frontal melting rate
 
 integer(i4b), dimension(0:JMAX,0:IMAX) :: mask_ablation_type
    !! Mask indicating ablation type:
@@ -1138,7 +1162,7 @@ real(dp), dimension(0:JMAX,0:IMAX) :: temp_lti
 
 #endif
 
-!-------- ISMIP6-like climate forcing --------
+!-------- ISMIP6/7-type climate forcing --------
 
 #if (TSURFACE==6 && ACCSURFACE==6 && ABLSURFACE==6)
 
@@ -1193,46 +1217,60 @@ real(dp), dimension(0:7) :: ab_anom_larmip
 
 #endif
 
-!-------- ISMIP6-like oceanic forcing --------
+!-------- ISMIP6/7-type ocean thermal forcing
+!         (for ice-shelf basal melting) --------
 
-#if (FLOATING_ICE_BASAL_MELTING==6)
+#if (FLOATING_ICE_BASAL_MELTING>=6 && FLOATING_ICE_BASAL_MELTING<=8)
 
 real(dp), dimension(0:NZ_TF_BM) :: z_tf_bm_present
-   !! Equidistant depth points of the
-   !! present-day thermal forcing data of the ocean
+   !! Equidistant depth points of the present-day ocean thermal forcing
 
 real(dp), dimension(0:NZ_TF_BM,0:JMAX,0:IMAX) :: tf_bm_present
-   !! Present-day thermal forcing data of the ocean
+   !! Present-day ocean thermal forcing
 
 real(dp), dimension(0:NZ_TF_BM) :: z_tf_bm
-   !! Equidistant depth points of the
-   !! thermal forcing data of the ocean
+   !! Equidistant depth points of the ocean thermal forcing
 
 real(dp), dimension(0:NZ_TF_BM,0:JMAX,0:IMAX) :: tf_bm
-   !! Thermal forcing data of the ocean
+   !! Ocean thermal forcing
+
+#if (FLOATING_ICE_BASAL_MELTING==7)
+
+real(dp), dimension(0:NZ_SO_BM) :: z_so_bm_present
+   !! Equidistant depth points of the present-day ocean salinity
+
+real(dp), dimension(0:NZ_SO_BM,0:JMAX,0:IMAX) :: so_bm_present
+   !! Present-day ocean salinity
+
+real(dp), dimension(0:NZ_SO_BM) :: z_so_bm
+   !! Equidistant depth points of the ocean salinity
+
+real(dp), dimension(0:NZ_SO_BM,0:JMAX,0:IMAX) :: so_bm
+   !! Ocean salinity
 
 #endif
 
-!-------- ISMIP6-like prescribed ice-shelf collapse
-!                                or grounded-ice retreat --------
+#endif
+
+!-------- ISMIP7-type ocean thermal forcing
+!         (for frontal melting at grounded, vertical fronts) --------
+
+#if (FRONTAL_MELTING==1)
+
+real(dp), dimension(0:JMAX,0:IMAX) :: tf
+   !! Ocean thermal forcing
+
+real(dp), dimension(0:JMAX,0:IMAX) :: sgd
+   !! Subglacial discharge
+
+#endif
+
+!-------- ISMIP6/7-type prescribed ice-shelf collapse --------
 
 #if (defined(ANT) && ICE_SHELF_COLLAPSE_MASK==1) /* Antarctica */
 
-real(dp), dimension(0:JMAX,0:IMAX) :: H_ref_retreat
-   !! Reference ice thickness for the ice-shelf collapse mask
-
 real(dp), dimension(0:JMAX,0:IMAX) :: r_mask_retreat
    !! Ice-shelf collapse mask
-
-#endif
-
-#if (defined(GRL) && RETREAT_MASK==1) /* Greenland */
-
-real(dp), dimension(0:JMAX,0:IMAX) :: H_ref_retreat
-   !! Reference ice thickness for the retreat mask
-
-real(dp), dimension(0:JMAX,0:IMAX) :: r_mask_retreat
-   !! Retreat mask
 
 #endif
 
@@ -1353,6 +1391,12 @@ real(dp) :: year2sec
 real(dp) :: sec2year
    !! 1 second in years
 
+real(dp) :: day2sec
+   !! 1 day (1 d) in seconds
+
+real(dp) :: sec2day
+   !! 1 second in days
+
 real(dp) :: year_zero
    !! SICOPOLIS year zero in astronomical year numbering
    !! [ = signed year CE (AD) ]
@@ -1365,6 +1409,12 @@ character(len=64) :: ch_domain_long
 
 character(len=16) :: ch_domain_short
    !! Short name of the computational domain
+
+logical :: flag_calc_temp
+   !! Flag for computation of the temperature, water content,
+   !! age and flow enhancement factor during an integration step:
+   !!   .true.: temperature etc. computed,
+   !!  .false.: temperature etc. not computed
 
 integer(i4b) :: forcing_flag
    !! Flag for the forcing type:
@@ -1507,17 +1557,21 @@ type(flag_firstcall) :: firstcall
    !! First-call flags for several routines
 
 integer(i4b) :: n_year_CE_surf_clim_save = -9999
-   !! Time (in years CE) for ISMIP6-type surface climate forcing data
+   !! Time (in years CE) for ISMIP6/7-type surface climate forcing data
 
-integer(i4b) :: n_year_CE_bas_melt_save = -9999
+integer(i4b) :: n_year_CE_tf_bm_save = -9999
    !! Time (in years CE) for the thermal forcing data of the ocean
-   !! for the ISMIP6 non-local sub-ice-shelf melting parameterization
+   !! for the ISMIP6/7 sub-ice-shelf melting parameterization
+
+integer(i4b) :: n_year_CE_so_bm_save = -9999
+   !! Time (in years CE) for the salinity data of the ocean
+   !! for the ISMIP6/7 sub-ice-shelf melting parameterization
+
+integer(i4b) :: n_year_CE_front_melt_save = -9999
+   !! Time (in years CE) for the ISMIP7 frontal melting parameterization
 
 integer(i4b) :: n_year_CE_isc_save = -9999
-   !! Time (in years CE) for ISMIP6-type ice-shelf collapse masks
-
-integer(i4b) :: n_year_CE_rtr_save = -9999
-   !! Time (in years CE) for ISMIP6-type ice-sheet retreat masks
+   !! Time (in years CE) for ISMIP6/7-type ice-shelf collapse masks
 
 integer(i4b), dimension(0:99) :: ncid_ser
    !! IDs of the NetCDF time-series output files
@@ -1560,16 +1614,16 @@ logical :: flag_grads_nc_tweaks
    !!   .true.: optimized output,
    !!  .false.: normal NetCDF output (default)
 
-real(dp), parameter :: no_value_pos_1 =  1.11e+11_dp
+real(dp), parameter :: r_no_value_pos_1 =  1.11e+11_dp
    !! Positive no-value parameter
 
-real(dp), parameter :: no_value_pos_2 =  9.999e+03_dp
+real(dp), parameter :: r_no_value_pos_2 =  9.999e+03_dp
    !! Positive no-value parameter
 
-real(dp), parameter :: no_value_neg_1 = -1.11e+11_dp
+real(dp), parameter :: r_no_value_neg_1 = -1.11e+11_dp
    !! Negative no-value parameter
 
-real(dp), parameter :: no_value_neg_2 = -9.999e+03_dp
+real(dp), parameter :: r_no_value_neg_2 = -9.999e+03_dp
    !! Negative no-value parameter
 
 character(len=256) :: errormsg
